@@ -101,6 +101,20 @@
             line-height: 1.625;
         }
 
+        .card-header .board-line {
+            margin-top: 0.75rem;
+            color: var(--text-body);
+        }
+
+        .card-header .board-line strong {
+            color: var(--accent);
+            font-weight: 600;
+        }
+
+        .card-header .board-switch {
+            font-size: 0.875rem;
+        }
+
         h3 {
             font-size: 1rem;
             font-weight: 600;
@@ -291,6 +305,8 @@
             <div class="card-header">
                 <h1>Mural Firmware Flasher</h1>
                 <p>Install latest Mural plotter software</p>
+                <p class="board-line">Controller board: <strong id="board-name">-</strong></p>
+                <p class="board-switch"><a id="board-switch" href="#"></a></p>
             </div>
 
             <div class="note">
@@ -361,6 +377,24 @@
 
     <script type="module">
         import { Transport, ESPLoader } from "./bundle.js";
+
+        // Each board has its own merged image (`pio run -e <env> -t mergebin`). Pick it with
+        // ?board=<key>; links without one (older bookmarks) get the FluidNC board.
+        const BOARDS = {
+            'fluidnc': { name: 'FluidNC Pen/Laser TMC2209', file: 'firmware/firmware-fluidnc.bin' },
+            'mks-dlc32': { name: 'MKS DLC32 v2.1', file: 'firmware/firmware-mks-dlc32.bin' },
+        };
+        const DEFAULT_BOARD = 'fluidnc';
+        const requestedBoard = new URLSearchParams(window.location.search).get('board');
+        const boardKey = Object.prototype.hasOwnProperty.call(BOARDS, requestedBoard) ? requestedBoard : DEFAULT_BOARD;
+        const board = BOARDS[boardKey];
+
+        document.getElementById('board-name').textContent = board.name;
+        const otherKey = Object.keys(BOARDS).find((key) => key !== boardKey);
+        const boardSwitch = document.getElementById('board-switch');
+        boardSwitch.href = '?board=' + otherKey;
+        boardSwitch.textContent = 'Have a ' + BOARDS[otherKey].name + '? Flash that firmware instead';
+
         // DOM elements
         const connectButton = document.getElementById('connect-device');
         const flashButton = document.getElementById('flash-button');
@@ -447,6 +481,9 @@
 
             const loadData = async (url) => {
                 const response = await fetch(url);
+                if (!response.ok) {
+                    throw new Error(`Couldn't download ${url} (HTTP ${response.status})`);
+                }
                 const blob = await response.arrayBuffer();
                 const data = new Uint8Array(blob);                
                 
@@ -458,11 +495,23 @@
                 return binaryString;
             };
             
+            // Download before touching the chip: eraseAll would otherwise wipe it even if the
+            // download failed.
+            let image;
+            try {
+                espLoaderTerminal.writeLine(`Downloading firmware for ${board.name}...`);
+                image = await loadData(board.file);
+            } catch (error) {
+                espLoaderTerminal.writeLine(error.message);
+                flashButton.disabled = false;
+                return;
+            }
+
             const flashOptions = {
                 // Single image from `pio run -t mergebin` (bootloader, partitions, boot_app0, app and
                 // filesystem already combined), flashed at 0x0. Flash params are baked in by the merge.
                 fileArray: [
-                    {data: await loadData("firmware/firmware-merged.bin"), address: 0x0 },
+                    {data: image, address: 0x0 },
                 ],
                 flashSize: "4MB",
                 flashMode: "dio",
