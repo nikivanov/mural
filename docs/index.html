@@ -322,6 +322,11 @@
             white-space: nowrap;
         }
 
+        /* For hints too long to stay on one line on phones */
+        .hint-wrap {
+            white-space: normal;
+        }
+
         .choices {
             display: grid;
             grid-template-columns: 1fr;
@@ -531,7 +536,18 @@
                         <a href="firmware_flasher.html?board=mks-dlc32" class="resource-link">3. Firmware</a>
                     </div>
                 </div>
-                <a target="_blank" href="https://youtu.be/Hjp9P1Shx5E" class="resource-link">4. Assembly Video - <b>v2.0</b></a>
+                <div class="resource-group">
+                    <div class="resource-group-title">4. Assembly Video - v2.0 <span class="hint hint-wrap"><b>Watch both regardless of which board you are using</b></span></div>
+                    <div class="choices">
+                        <a target="_blank" href="https://youtu.be/Hjp9P1Shx5E" class="choice">
+                            <span class="choice-title">Part 1</span>
+                        </a>
+                        <span class="or" aria-hidden="true">then</span>
+                        <a target="_blank" href="https://youtu.be/2E3Al3Hgfg8" class="choice">
+                            <span class="choice-title">Part 2</span>
+                        </a>
+                    </div>
+                </div>
             </div>
         </section>
 
