@@ -1,7 +1,6 @@
 # Bill of Materials
 All parts can be found on Amazon, AliExpress, Ebay etc. 
 
-
 | Part | Reference Photo | Qty | Notes |
 |---|---|---|---|
 | TMC2209 Pen/Laser FluidNC CNC Controller | ![controller](/docs/images/bom/fluidnc-pen-laser.webp) | 1 | |
