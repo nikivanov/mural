@@ -1,5 +1,4 @@
 # Bill of Materials
-All parts can be found on Amazon, AliExpress, Ebay etc.
 
 Mural can be built with one of two controller boards. Pick a variant, buy the parts in its table, then buy everything in **Common Items**.
 
