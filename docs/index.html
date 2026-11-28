@@ -270,6 +270,34 @@
             border-color: var(--accent-hover);
         }
 
+        /* Steps 1-3 split into one column per controller board; step 4 spans both */
+        .variants {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 1.5rem 0.75rem;
+        }
+
+        @media (min-width: 768px) {
+            .variants {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+
+        .variant {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }
+
+        /* Board name above its full name, so both columns' steps line up */
+        .variant-title {
+            display: flex;
+            flex-direction: column;
+            color: var(--heading);
+            font-size: 1.125rem;
+            font-weight: 600;
+        }
+
         .resource-group {
             padding: 1rem 1.25rem 1.25rem;
             background-color: var(--tile);
@@ -292,6 +320,11 @@
             font-size: 0.875rem;
             font-weight: 400;
             white-space: nowrap;
+        }
+
+        /* For hints too long to stay on one line on phones */
+        .hint-wrap {
+            white-space: normal;
         }
 
         .choices {
@@ -461,24 +494,60 @@
         </section>
         <section id="get-started">
             <h2>Make Your Own Mural</h2>
+            <p>Mural can be built with one of two controller boards. Pick one and follow its column.</p>
             <div class="resources">
+                <div class="variants">
+                    <div class="variant">
+                        <div class="variant-title">FluidNC Pen/Laser <span class="hint">TMC2209 Pen/Laser FluidNC CNC Controller</span></div>
+                        <div class="resource-group">
+                            <div class="resource-group-title">1. Buy the parts (BOM) <span class="hint">pick one</span></div>
+                            <div class="choices">
+                                <a href="bom_fluidnc.html" class="choice">
+                                    <span class="choice-title">Affiliate</span>
+                                    <span class="choice-sub">Amazon / Elecrow</span>
+                                </a>
+                                <span class="or" aria-hidden="true">or</span>
+                                <a href="https://github.com/nikivanov/mural/blob/main/BOM.md#fluidnc-only" class="choice">
+                                    <span class="choice-title">GitHub</span>
+                                    <span class="choice-sub">Parts list in the repo</span>
+                                </a>
+                            </div>
+                        </div>
+                        <a href="https://github.com/nikivanov/mural/tree/main/STLs/fluidnc" class="resource-link">2. 3D Printed Parts (STL Files)</a>
+                        <a href="firmware_flasher.html?board=fluidnc" class="resource-link">3. Firmware</a>
+                    </div>
+                    <div class="variant">
+                        <div class="variant-title">MKS DLC32 <span class="hint">MKS DLC32 V2.1</span></div>
+                        <div class="resource-group">
+                            <div class="resource-group-title">1. Buy the parts (BOM) <span class="hint">pick one</span></div>
+                            <div class="choices">
+                                <a href="bom_mks_dlc32.html" class="choice">
+                                    <span class="choice-title">Affiliate</span>
+                                    <span class="choice-sub">Amazon</span>
+                                </a>
+                                <span class="or" aria-hidden="true">or</span>
+                                <a href="https://github.com/nikivanov/mural/blob/main/BOM.md#mks-dlc32-only" class="choice">
+                                    <span class="choice-title">GitHub</span>
+                                    <span class="choice-sub">Parts list in the repo</span>
+                                </a>
+                            </div>
+                        </div>
+                        <a href="https://github.com/nikivanov/mural/tree/main/STLs/mks-dlc32" class="resource-link">2. 3D Printed Parts (STL Files)</a>
+                        <a href="firmware_flasher.html?board=mks-dlc32" class="resource-link">3. Firmware</a>
+                    </div>
+                </div>
                 <div class="resource-group">
-                    <div class="resource-group-title">1. Buy the parts (BOM) <span class="hint">pick one</span></div>
+                    <div class="resource-group-title">4. Assembly Video - v2.0 <span class="hint hint-wrap"><b>Watch both regardless of which board you are using</b></span></div>
                     <div class="choices">
-                        <a href="bom.html" class="choice">
-                            <span class="choice-title">Amazon / Elecrow (affiliate)</span>
-                            <span class="choice-sub">Parts list with affiliate links</span>
+                        <a target="_blank" href="https://youtu.be/Hjp9P1Shx5E" class="choice">
+                            <span class="choice-title">Part 1</span>
                         </a>
-                        <span class="or" aria-hidden="true">or</span>
-                        <a href="https://github.com/nikivanov/mural/blob/main/BOM.md" class="choice">
-                            <span class="choice-title">GitHub</span>
-                            <span class="choice-sub">Parts list in the GitHub repo</span>
+                        <span class="or" aria-hidden="true">then</span>
+                        <a target="_blank" href="https://youtu.be/2E3Al3Hgfg8" class="choice">
+                            <span class="choice-title">Part 2</span>
                         </a>
                     </div>
                 </div>
-                <a href="https://github.com/nikivanov/mural/tree/main/STLs" class="resource-link">2. 3D Printed Parts (STL Files)</a>
-                <a href="firmware_flasher.html" class="resource-link">3. Firmware</a>
-                <a target="_blank" href="https://youtu.be/Hjp9P1Shx5E" class="resource-link">4. Assembly Video - <b>v2.0</b></a>
             </div>
         </section>
 
