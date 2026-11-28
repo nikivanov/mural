@@ -1,7 +1,6 @@
 # Bill of Materials
 All parts can be found on Amazon, AliExpress, Ebay etc. 
 
-Using an MKS DLC32 v2.1 instead of the FluidNC controller? See [MKS DLC32 setup](docs/mks-dlc32.md).
 
 | Part | Reference Photo | Qty | Notes |
 |---|---|---|---|
