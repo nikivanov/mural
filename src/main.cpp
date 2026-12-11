@@ -16,6 +16,7 @@
 #include "shiftregister.h"
 #include "portalhtml.h"
 #include "phases/phasemanager.h"
+#include "drawingareastore.h"
 
 AsyncWebServer server(80);
 
@@ -133,8 +134,26 @@ void setup()
     server.on("/command", HTTP_POST, [](AsyncWebServerRequest *request)
               { phaseManager->getCurrentPhase()->handleCommand(request); });
 
-    server.on("/setTopDistance", HTTP_POST, [](AsyncWebServerRequest *request)
-              { phaseManager->getCurrentPhase()->setTopDistance(request); });
+    server.on("/setDrawingArea", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->setDrawingArea(request); });
+
+    server.on("/saveDrawingArea", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->saveDrawingArea(request); });
+
+    server.on("/drawingAreas", HTTP_GET, [](AsyncWebServerRequest *request)
+              { request->send(200, "application/json", DrawingAreaStore::listJson()); });
+
+    server.on("/deleteDrawingArea", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (!request->hasParam("name", true)) {
+            request->send(400, "text/plain", "name is required");
+            return;
+        }
+        if (!DrawingAreaStore::remove(request->getParam("name", true)->value())) {
+            request->send(500, "text/plain", "Failed to update the SD card");
+            return;
+        }
+        request->send(200, "application/json", DrawingAreaStore::listJson());
+    });
 
     server.on("/setPulleyDiameter", HTTP_POST, [](AsyncWebServerRequest *request)
               { phaseManager->getCurrentPhase()->setPulleyDiameter(request); });
@@ -156,9 +175,6 @@ void setup()
 
     server.on("/run", HTTP_POST, [](AsyncWebServerRequest *request)
               { phaseManager->getCurrentPhase()->run(request); });
-
-    server.on("/resume", HTTP_POST, [](AsyncWebServerRequest *request)
-              { phaseManager->getCurrentPhase()->resumeTopDistance(request); });
 
     server.on("/getState", HTTP_GET, [](AsyncWebServerRequest *request)
               { handleGetState(request); });

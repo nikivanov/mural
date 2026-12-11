@@ -23,6 +23,8 @@ class Runner {
     int speed;
     Task *finishingSequence[1];
     int sequenceIx = 0;
+    bool loggedClamp = false;
+    Movement::Point toSafeCoordinates(double x, double y);
     public:
     Runner(Movement *movement, Pen *pen, Display *display);
     void start(int speed);

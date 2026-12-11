@@ -32,7 +32,10 @@ void Runner::initTaskProvider() {
     auto heightLine = openedFile.readStringUntil('\n');
     if (heightLine.charAt(0) == 'h') {
         auto height = heightLine.substring(1, heightLine.length() - 1).toDouble();
-        // we actually dont need it, just validating
+        auto area = movement->getDrawingArea();
+        if (area.hasMaxHeight() && height > area.maxHeight + 0.5) {
+            Serial.printf("Drawing height %.1f exceeds the area's max height %.1f, it will be clamped\n", height, area.maxHeight);
+        }
     } else {
         Serial.println("Bad file - no height");
         throw std::invalid_argument("bad file");
@@ -78,7 +81,7 @@ Task *Runner::getNextTask()
         {
             auto x = line.substring(0, line.indexOf(" ")).toDouble();
             auto y = line.substring(line.indexOf(" ") + 1).toDouble();
-            targetPosition = Movement::Point(x, y);
+            targetPosition = toSafeCoordinates(x, y);
             return new InterpolatingMovementTask(movement, targetPosition, speed);
         }
     }
@@ -96,6 +99,20 @@ Task *Runner::getNextTask()
             return NULL;
         }
     }
+}
+
+// Commands are in drawing-area coordinates. Keep them inside the drawing area, then
+// shift them into the safe-area coordinates Movement works in.
+Movement::Point Runner::toSafeCoordinates(double x, double y) {
+    const DrawingArea area = movement->getDrawingArea();
+    const double maxY = area.hasMaxHeight() ? area.maxHeight : INFINITY;
+    const double clampedX = max(0.0, min(area.width, x));
+    const double clampedY = max(0.0, min(maxY, y));
+    if ((clampedX != x || clampedY != y) && !loggedClamp) {
+        Serial.printf("Clamped %.1f, %.1f into the drawing area\n", x, y);
+        loggedClamp = true;
+    }
+    return Movement::Point(area.x + clampedX, area.y + clampedY);
 }
 
 void Runner::run()

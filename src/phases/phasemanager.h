@@ -10,7 +10,7 @@ class PhaseManager {
     private:
     Phase* currentPhase;
     Phase* retractBeltsPhase;
-    Phase* setTopDistancePhase;
+    Phase* selectDrawingAreaPhase;
     Phase* extendToHomePhase;
     Phase* penCalibrationPhase;
     Phase* svgSelectPhase;
@@ -19,7 +19,7 @@ class PhaseManager {
     Display* display;
     int cachedFreeKb;
     public:
-    enum PhaseNames {RetractBelts, SetTopDistance, ExtendToHome, PenCalibration, SvgSelect, BeginDrawing};
+    enum PhaseNames {RetractBelts, SelectDrawingArea, ExtendToHome, PenCalibration, SvgSelect, BeginDrawing};
     PhaseManager(Movement* movement, Pen* pen, Runner* runner, AsyncWebServer* server, Display* display);
     Phase* getCurrentPhase();
     void setPhase(PhaseNames name);

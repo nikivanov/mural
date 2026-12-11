@@ -1,8 +1,10 @@
+import { getLocalHome, getPlacement } from '../drawingArea'
 import { rasterizeImage } from '../rasterControl'
 import { computeImageBoundsMm, listenForRendererResult, type ExecuteOpts, type RendererDefinition } from './index'
 
 async function execute({ imageState, params, backendState, onStatus, worker }: ExecuteOpts) {
   if (!imageState) throw new Error('finiteCurve requires imageState')
+  const placement = getPlacement(backendState, imageState.width)
   onStatus('Loading image')
   const imageData = await rasterizeImage(imageState)
   const resultPromise = listenForRendererResult(worker, onStatus)
@@ -15,8 +17,8 @@ async function execute({ imageState, params, backendState, onStatus, worker }: E
       imageData,
       widthMm: imageState.width,
       heightMm,
-      homeX: backendState.homeX ?? 0,
-      homeY: backendState.homeY ?? 0,
+      ...getLocalHome(backendState, placement),
+      placement,
       resolution: Number(params['resolution'] ?? 45),
       contrast: Number(params['contrast'] ?? 50),
       whiteCutoff: Number(params['whiteCutoff'] ?? 240),

@@ -1,6 +1,6 @@
 import type { BackendState, InfillDensity, RenderResult } from '../types'
 import type { SvgState } from '../svgControl'
-import type { RasterImageState } from '../rasterControl'
+import { getRasterImageLayout, type RasterImageState } from '../rasterControl'
 
 export type RendererParamValue = number | boolean | string
 
@@ -60,12 +60,13 @@ export function computeImageBoundsMm(imageState: RasterImageState, imageData: Im
   const t = imageState.transform
   const W = imageState.width
   const H = imageState.height
+  const { widthFraction, left } = getRasterImageLayout(imageState)
   const heightMm = imageData.height * (H / imageState.naturalHeight)
   return {
     heightMm,
-    imageLeft: Math.max(0, t[4] * W),
+    imageLeft: Math.max(0, (left + t[4]) * W),
     imageTop: Math.max(0, t[5] * H),
-    imageRight: Math.min(W, (t[4] + t[0]) * W),
+    imageRight: Math.min(W, (left + t[4] + t[0] * widthFraction) * W),
     imageBottom: Math.min(heightMm, (t[5] + t[3]) * H),
   }
 }

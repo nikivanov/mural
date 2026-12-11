@@ -1,3 +1,4 @@
+import { getLocalHome, getPlacement } from '../drawingArea'
 import { svgStringToJson, getTransformedSvgString, getRenderedHeight } from '../svgControl'
 import {
   getInfillDensity,
@@ -8,6 +9,7 @@ import {
 
 async function execute({ svgState, params, backendState, onStatus, worker }: ExecuteOpts) {
   if (!svgState) throw new Error('pathTracing requires svgState')
+  const placement = getPlacement(backendState, svgState.width)
   const svgString = getTransformedSvgString(svgState)
   onStatus('Preparing SVG')
   const svgJson = svgStringToJson(svgString)
@@ -22,8 +24,8 @@ async function execute({ svgState, params, backendState, onStatus, worker }: Exe
     height,
     svgWidth: svgState.width,
     svgHeight: height,
-    homeX: backendState.homeX ?? 0,
-    homeY: backendState.homeY ?? 0,
+    ...getLocalHome(backendState, placement),
+    placement,
     infillDensity: getInfillDensity(params),
     flattenPaths: Boolean(params['flattenPaths']),
   })

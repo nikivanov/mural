@@ -1,7 +1,7 @@
 #include "phasemanager.h"
 #include "SD.h"
 #include "retractbeltsphase.h"
-#include "settopdistancephase.h"
+#include "selectdrawingareaphase.h"
 #include "extendtohomephase.h"
 #include "pencalibrationphase.h"
 #include "svgselectphase.h"
@@ -12,7 +12,7 @@
 
 PhaseManager::PhaseManager(Movement* movement, Pen* pen, Runner* runner, AsyncWebServer* server, Display* display) {
     retractBeltsPhase = new RetractBeltsPhase(this, movement);
-    setTopDistancePhase = new SetTopDistancePhase(this, movement, pen);
+    selectDrawingAreaPhase = new SelectDrawingAreaPhase(this, movement, pen);
     extendToHomePhase = new ExtendToHomePhase(this, movement);
     penCalibrationPhase = new PenCalibrationPhase(this, pen, movement, display);
     svgSelectPhase = new SvgSelectPhase(this);
@@ -46,9 +46,9 @@ void PhaseManager::setPhase(PhaseNames name) {
             Serial.println("RetractBelts");
             currentPhase = retractBeltsPhase;
             break;
-        case PhaseNames::SetTopDistance:
-            Serial.println("SetTopDistance");
-            currentPhase = setTopDistancePhase;
+        case PhaseNames::SelectDrawingArea:
+            Serial.println("SelectDrawingArea");
+            currentPhase = selectDrawingAreaPhase;
             break;
         case PhaseNames::ExtendToHome:
             Serial.println("ExtendToHome");
@@ -91,6 +91,13 @@ void PhaseManager::respondWithState(AsyncWebServerRequest *request) {
     root["safeWidth"] = safeWidth;
     root["safeXFraction"] = safeXFraction;
     root["safeYFraction"] = safeYFraction;
+    if (topDistance != -1) {
+        auto area = movement->getDrawingArea();
+        root["areaX"] = area.x;
+        root["areaY"] = area.y;
+        root["areaWidth"] = area.width;
+        root["areaMaxHeight"] = area.hasMaxHeight() ? area.maxHeight : -1;
+    }
     root["homeX"] = homePosition.x;
     root["homeY"] = homePosition.y;
     root["freeKb"] = cachedFreeKb;
@@ -100,5 +107,5 @@ void PhaseManager::respondWithState(AsyncWebServerRequest *request) {
 }
 
 void PhaseManager::reset() {
-    setPhase(PhaseManager::SetTopDistance);
+    setPhase(PhaseManager::SelectDrawingArea);
 }

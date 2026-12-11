@@ -1,11 +1,16 @@
-import type { BackendState } from './types'
+import type { BackendState, DrawingArea } from './types'
+import { getSafeArea } from './drawingArea'
 
 // ---------------------------------------------------------------------------
 // Mock mode — activated automatically in dev when no backend is reachable
 // ---------------------------------------------------------------------------
 let _mockMode = false
-let _mockState: BackendState = { phase: 'SvgSelect', topDistance: 1667, safeWidth: 1000, homeX: 500, homeY: 0, safeXFraction: 0.2, safeYFraction: 0.25, pulleyDiameter: 10.14926 }
+let _mockState: BackendState = { phase: 'SelectDrawingArea', topDistance: -1, safeWidth: -1, homeX: 0, homeY: 0, safeXFraction: 0.2, safeYFraction: 0.25, pulleyDiameter: 10.14926 }
 let _mockUploadedBlob: Blob | null = null
+let _mockAreas: DrawingArea[] = [
+  { name: 'Whole wall', topDistance: 1667, x: 0, y: 0, width: 1000, maxHeight: null },
+  { name: 'Poster', topDistance: 1667, x: 250, y: 100, width: 500, maxHeight: 700 },
+]
 
 export function enableMockMode(state: BackendState) {
   _mockMode = true
@@ -46,8 +51,76 @@ export const getState = (): Promise<BackendState> => get('/getState')
 
 export const doneWithPhase = (): Promise<BackendState> => post('/doneWithPhase')
 
-export const setTopDistance = (distance: number): Promise<BackendState> =>
-  post('/setTopDistance', { distance: String(distance) })
+interface StoredDrawingArea extends Omit<DrawingArea, 'maxHeight'> {
+  maxHeight: number
+}
+
+function fromStored(areas: StoredDrawingArea[]): DrawingArea[] {
+  return areas.map((a) => ({ ...a, maxHeight: a.maxHeight > 0 ? a.maxHeight : null }))
+}
+
+/** Drawing areas saved on the SD card */
+export async function listDrawingAreas(): Promise<DrawingArea[]> {
+  if (_mockMode) return [..._mockAreas]
+  return fromStored(await get<StoredDrawingArea[]>('/drawingAreas'))
+}
+
+export async function deleteDrawingArea(name: string): Promise<DrawingArea[]> {
+  if (_mockMode) {
+    _mockAreas = _mockAreas.filter((a) => a.name !== name)
+    return [..._mockAreas]
+  }
+  return fromStored(await post<StoredDrawingArea[]>('/deleteDrawingArea', { name }))
+}
+
+function areaParams(area: DrawingArea, name?: string, previousName?: string): Record<string, string> {
+  return {
+    topDistance: String(area.topDistance),
+    x: String(area.x),
+    y: String(area.y),
+    width: String(area.width),
+    maxHeight: String(area.maxHeight ?? -1),
+    name: name ?? '',
+    previousName: previousName ?? '',
+  }
+}
+
+function mockSave(area: DrawingArea, name: string, previousName?: string) {
+  _mockAreas = [..._mockAreas.filter((a) => a.name !== name && a.name !== previousName), { ...area, name }]
+}
+
+/** Saves the area to the SD card without using it, replacing any saved area with the same
+ *  name. Pass previousName when editing a saved area so a rename replaces it. */
+export async function saveDrawingArea(area: DrawingArea, name: string, previousName?: string): Promise<DrawingArea[]> {
+  if (_mockMode) {
+    mockSave(area, name, previousName)
+    return [..._mockAreas]
+  }
+  return fromStored(await post<StoredDrawingArea[]>('/saveDrawingArea', areaParams(area, name, previousName)))
+}
+
+/** Uses the area for this drawing. A non-empty name also saves it to the SD card,
+ *  like saveDrawingArea. */
+export async function setDrawingArea(area: DrawingArea, name?: string, previousName?: string): Promise<BackendState> {
+  if (_mockMode) {
+    if (name) mockSave(area, name, previousName)
+    const safe = getSafeArea(area.topDistance, _mockState.safeXFraction, _mockState.safeYFraction)
+    _mockState = {
+      ..._mockState,
+      phase: 'SvgSelect',
+      topDistance: area.topDistance,
+      safeWidth: safe.width,
+      areaX: area.x,
+      areaY: area.y,
+      areaWidth: area.width,
+      areaMaxHeight: area.maxHeight ?? -1,
+      homeX: safe.width / 2,
+      homeY: 350,
+    }
+    return _mockState
+  }
+  return post('/setDrawingArea', areaParams(area, name, previousName))
+}
 
 export const setPulleyDiameter = (diameter: number): Promise<void> =>
   post<void>('/setPulleyDiameter', { diameter: String(diameter) })

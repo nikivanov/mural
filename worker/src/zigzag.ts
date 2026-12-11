@@ -1,5 +1,6 @@
 import { Command, RequestTypes, updateStatusFn } from './types';
 import { trimCommands } from './trimmer';
+import { placeCommands } from './renderer';
 import { dedupeCommands } from './deduplicator';
 import { measureDistance } from './measurer';
 import { renderCommandsToSvgJson } from './toSvgJson';
@@ -178,10 +179,11 @@ export function renderRasterZigZag(
     rawCommands.push('p0');
 
 
-    const trimmed = trimCommands(rawCommands);
+    const placed = placeCommands(rawCommands, request.placement, widthMm, heightMm);
+    const trimmed = trimCommands(placed.commands);
     const deduped = dedupeCommands(trimmed);
 
-    deduped.unshift(`h${heightMm}`);
+    deduped.unshift(`h${+placed.height.toFixed(1)}`);
     const distances = measureDistance(deduped);
     const totalDistance = +distances.totalDistance.toFixed(1);
     deduped.unshift(`d${totalDistance}`);
@@ -190,7 +192,7 @@ export function renderRasterZigZag(
         typeof c === 'string' ? c : `${c.x} ${c.y}`,
     );
 
-    const svgJson = renderCommandsToSvgJson(commandStrings, widthMm, heightMm, updateStatus);
+    const svgJson = renderCommandsToSvgJson(commandStrings, placed.width, placed.height, updateStatus);
 
     return {
         commands: commandStrings,

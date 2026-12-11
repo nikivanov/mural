@@ -42,7 +42,7 @@ async function render(request: RequestTypes.RenderSVGRequest) {
         request,
         updateStatusFn,
     )
-    const resultSvgJson = renderCommandsToSvgJson(renderResult.commands, request.width, request.height, updateStatusFn);
+    const resultSvgJson = renderCommandsToSvgJson(renderResult.commands, renderResult.width, renderResult.height, updateStatusFn);
     self.postMessage({
         type: "renderer",
         payload: {

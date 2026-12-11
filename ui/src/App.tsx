@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { getState, enableMockMode } from './api'
 import { showErrorAlert } from './components/AlertModal'
-import type { BackendState, UiPhase } from './types'
+import type { BackendState, DrawingArea, UiPhase } from './types'
 import type { SvgState } from './svgControl'
 import type { RasterImageState } from './rasterControl'
 import type { RendererDefinition } from './renderers/index'
@@ -9,7 +9,8 @@ import { getRenderersByInputType } from './renderers/index'
 
 import { LoadingScreen } from './screens/LoadingScreen'
 import { RetractBeltsScreen } from './screens/RetractBeltsScreen'
-import { SetTopDistanceScreen } from './screens/SetTopDistanceScreen'
+import { SelectDrawingAreaScreen } from './screens/SelectDrawingAreaScreen'
+import { EditDrawingAreaScreen } from './screens/EditDrawingAreaScreen'
 import { ExtendToHomeScreen } from './screens/ExtendToHomeScreen'
 import { PenCalibrationScreen } from './screens/PenCalibrationScreen'
 import { InputSelectScreen } from './screens/InputSelectScreen'
@@ -24,6 +25,8 @@ import { DrawingBeganScreen } from './screens/DrawingBeganScreen'
 export default function App() {
   const [backendState, setBackendState] = useState<BackendState | null>(null)
   const [uiPhase, setUiPhase] = useState<UiPhase>('loading')
+  // Saved area being edited on the EditDrawingArea screen; undefined when creating a new one
+  const [editingArea, setEditingArea] = useState<DrawingArea | undefined>(undefined)
 
   // SVG pipeline state
   const [svgState, setSvgState] = useState<SvgState | null>(null)
@@ -48,10 +51,10 @@ export default function App() {
       })
       .catch(() => {
         if (import.meta.env.DEV) {
-          const mock = { phase: 'SvgSelect' as const, topDistance: 1667, safeWidth: 1000, homeX: 500, homeY: 0, safeXFraction: 0.2, safeYFraction: 0.25 }
+          const mock = { phase: 'SelectDrawingArea' as const, topDistance: -1, safeWidth: -1, homeX: 0, homeY: 0, safeXFraction: 0.2, safeYFraction: 0.25 }
           enableMockMode(mock)
           setBackendState(mock)
-          setUiPhase('InputSelect')
+          setUiPhase('SelectDrawingArea')
         } else {
           showErrorAlert('Failed to retrieve state')
         }
@@ -61,6 +64,11 @@ export default function App() {
   function handleStateUpdate(s: BackendState) {
     setBackendState(s)
     setUiPhase(backendPhaseToUiPhase(s.phase))
+  }
+
+  function handleEditDrawingArea(area?: DrawingArea) {
+    setEditingArea(area)
+    setUiPhase('EditDrawingArea')
   }
 
   function handleSelectSvg() {
@@ -136,8 +144,24 @@ export default function App() {
     case 'RetractBelts':
       currentScreen = <RetractBeltsScreen onDone={handleStateUpdate} />
       break
-    case 'SetTopDistance':
-      currentScreen = <SetTopDistanceScreen onDone={handleStateUpdate} />
+    case 'SelectDrawingArea':
+      currentScreen = (
+        <SelectDrawingAreaScreen
+          onDone={handleStateUpdate}
+          onCreate={() => handleEditDrawingArea()}
+          onEdit={handleEditDrawingArea}
+        />
+      )
+      break
+    case 'EditDrawingArea':
+      currentScreen = (
+        <EditDrawingAreaScreen
+          initialArea={editingArea}
+          onDone={handleStateUpdate}
+          onSaved={() => setUiPhase('SelectDrawingArea')}
+          onBack={() => setUiPhase('SelectDrawingArea')}
+        />
+      )
       break
     case 'ExtendToHome':
       currentScreen = <ExtendToHomeScreen state={backendState!} onDone={handleStateUpdate} />

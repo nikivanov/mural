@@ -1,10 +1,12 @@
 import { useState, useRef } from 'react'
 import type { BackendState } from '../types'
-import { parseSvg, nudge, zoom, getPreviewDataUrl, transformText, type SvgState, type AffineTransform, DEFAULT_TRANSFORM } from '../svgControl'
+import { parseSvg, nudge, zoom, getPreviewDataUrl, getRenderedHeight, transformText, type SvgState, type AffineTransform, DEFAULT_TRANSFORM } from '../svgControl'
 import { showAlert } from '../components/AlertModal'
+import { getActiveArea } from '../drawingArea'
 import { Card } from '../components/Card'
 import { Button } from '../components/Button'
 import { DPad } from '../components/DPad'
+import { AreaCanvasPreview } from '../components/AreaCanvasPreview'
 
 interface Props {
   state: BackendState
@@ -38,7 +40,7 @@ export function SvgUploadScreen({ state, initialState, onPreview, onBack }: Prop
     }
     try {
       const svgString = await file.text()
-      const parsed = parseSvg(svgString, state.safeWidth ?? 1000)
+      const parsed = parseSvg(svgString, getActiveArea(state))
       const { dataUrl } = getPreviewDataUrl(parsed)
       setSvgState(parsed)
       setPreviewUrl(dataUrl)
@@ -62,11 +64,13 @@ export function SvgUploadScreen({ state, initialState, onPreview, onBack }: Prop
 
   return (
     <Card title="Select SVG Image" subtitle="Use black and white line art SVGs for best results">
-      {previewUrl && (
-        <img
+      {previewUrl && svgState && (
+        <AreaCanvasPreview
+          state={state}
           src={previewUrl}
+          drawingWidth={svgState.width}
+          drawingHeight={getRenderedHeight(svgState)}
           alt="SVG preview"
-          className="w-full rounded-lg border border-gray-700 object-contain max-h-56 sm:max-h-72 lg:max-h-96"
         />
       )}
 

@@ -22,6 +22,16 @@ export type InfilledPath = {
 export type InfillDensity = 0 | 1 | 2 | 3 | 4;
 export const InfillDensities: InfillDensity[] = [0, 1, 2, 3, 4];
 
+/** Where a drawing sits inside the user's drawing area (all mm). The drawing may be
+ *  narrower than the area when it was scaled down to fit the area's max height. */
+export type Placement = {
+    /** Horizontal shift from drawing coordinates to drawing-area coordinates. */
+    offsetX: number,
+    areaWidth: number,
+    /** null = the drawing's own height decides. */
+    maxHeight: number | null,
+};
+
 export namespace RequestTypes {
     export type RenderSVGRequest = {
         type: 'renderSvg',
@@ -34,6 +44,7 @@ export namespace RequestTypes {
         homeY: number,
         infillDensity: InfillDensity,
         flattenPaths: boolean,
+        placement?: Placement,
     };
 
     export type VectorizeRequest = {
@@ -65,6 +76,7 @@ export namespace RequestTypes {
         imageTop: number,
         imageRight: number,
         imageBottom: number,
+        placement?: Placement,
     }
 
     export type RenderFiniteCurveRequest = {
@@ -80,5 +92,6 @@ export namespace RequestTypes {
         /** 0..255, matches the engine's internal raw scale */
         whiteCutoff: number,
         invert: boolean,
+        placement?: Placement,
     }
 }

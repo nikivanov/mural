@@ -1,4 +1,6 @@
 import paper from 'paper'
+import type { DrawingArea } from './types'
+import { fitDrawing } from './drawingArea'
 
 export const RENDER_SCALE = 2
 
@@ -19,9 +21,10 @@ export const DEFAULT_TRANSFORM: AffineTransform = [1, 0, 0, 1, 0, 0]
 export interface SvgState {
   /** Parsed + normalized SVG document. Has width/height attrs set and muralTransformGroup added. */
   originalDoc: Document
-  /** Target drawing width in mm (= safeWidth from backend) */
+  /** Canvas width in mm: the drawing area's width */
   width: number
-  /** Computed height from aspect ratio */
+  /** Canvas height in mm: the SVG's height at the area width, or the area's max height if it
+   *  had to be scaled down to fit (the viewBox is then widened so the art stays centred) */
   baseHeight: number
   /** Current affine transform */
   transform: AffineTransform
@@ -31,7 +34,7 @@ export interface SvgState {
 // Parsing
 // ---------------------------------------------------------------------------
 
-export function parseSvg(svgString: string, safeWidth: number): SvgState {
+export function parseSvg(svgString: string, area: DrawingArea): SvgState {
   const doc = new DOMParser().parseFromString(svgString, 'image/svg+xml')
   const svgEl = doc.documentElement
   let w: number | undefined, h: number | undefined
@@ -53,8 +56,16 @@ export function parseSvg(svgString: string, safeWidth: number): SvgState {
 
   if (!w || !h) throw new Error('Invalid SVG: could not determine dimensions')
 
-  const baseHeight = (safeWidth / w) * h
-  svgEl.setAttribute('width', String(safeWidth))
+  const { width: fittedWidth, height: baseHeight } = fitDrawing(h / w, area)
+  const width = area.width
+  if (fittedWidth < width - 0.01) {
+    // Widen the canvas to the whole area, padding both sides, so the art can be panned
+    // across the full area width rather than just its own bounds.
+    const [vbX, vbY, vbW, vbH] = svgEl.getAttribute('viewBox')!.split(/[\s,]+/).filter(Boolean).map(parseFloat)
+    const pad = (vbW * (width / fittedWidth - 1)) / 2
+    svgEl.setAttribute('viewBox', `${vbX - pad}, ${vbY}, ${vbW + 2 * pad}, ${vbH}`)
+  }
+  svgEl.setAttribute('width', String(width))
   svgEl.setAttribute('height', String(baseHeight))
 
   // Wrap all content in a transform group
@@ -63,7 +74,7 @@ export function parseSvg(svgString: string, safeWidth: number): SvgState {
   while (svgEl.firstChild) group.appendChild(svgEl.firstChild)
   svgEl.appendChild(group)
 
-  return { originalDoc: doc, width: safeWidth, baseHeight, transform: DEFAULT_TRANSFORM }
+  return { originalDoc: doc, width, baseHeight, transform: DEFAULT_TRANSFORM }
 }
 
 // ---------------------------------------------------------------------------

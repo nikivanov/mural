@@ -2,6 +2,7 @@
 #include "display.h"
 #include "shiftregister.h"
 #include <stdexcept>
+#include <algorithm>
 
 namespace {
     constexpr const char* PREFS_NAMESPACE = "mural";
@@ -75,28 +76,47 @@ Movement::Movement(Display *display)
     startedHoming = false;
 };
 
-void Movement::setTopDistance(const int distance) {
-    Serial.printf("Top distance set to %s\n", String(distance));
-    topDistance = distance;                         // = d_pins [mm]
+bool Movement::validateDrawingArea(const int distance, const DrawingArea &area, String &error) {
+    constexpr double tolerance = 0.5;   // [mm] allow for rounding on the client
+    if (distance <= 0) {
+        error = "Hanger distance must be positive";
+        return false;
+    }
+    const double safeWidth = distance - 2 * safeXFraction * distance;
+    if (area.x < 0 || area.y < 0) {
+        error = "Offsets must not be negative";
+        return false;
+    }
+    if (area.width <= 0) {
+        error = "Width must be positive";
+        return false;
+    }
+    if (area.x + area.width > safeWidth + tolerance) {
+        error = "Drawing area exceeds the safe width of " + String(int(safeWidth)) + "mm";
+        return false;
+    }
 
+    return true;
+}
+
+bool Movement::setDrawingArea(const int distance, const DrawingArea area, String &error) {
+    if (!validateDrawingArea(distance, area, error)) {
+        return false;
+    }
+
+    topDistance = distance;                         // = d_pins [mm]
     minSafeY = safeYFraction * topDistance;         // = top_margin * d_pins [mm]
     minSafeXOffset = safeXFraction * topDistance;   // = side_margin * d_pins [mm]
-    width = topDistance - 2 * minSafeXOffset;       // width of the drawing area [mm]
-};
+    width = topDistance - 2 * minSafeXOffset;       // width of the safe drawing area [mm]
 
-void Movement::resumeTopDistance(int distance /* = d_pin in mm */) {
-    setTopDistance(distance);
-    homed = true;
+    drawingArea = DrawingArea(area.x, area.y, std::min(area.width, width - area.x), area.hasMaxHeight() ? area.maxHeight : -1);
+    Serial.printf("Drawing area set: topDistance=%d x=%.1f y=%.1f width=%.1f maxHeight=%.1f\n", topDistance,
+                  drawingArea.x, drawingArea.y, drawingArea.width, drawingArea.maxHeight);
+    return true;
+}
 
-    const Point homeCoordinates = getHomeCoordinates();
-    X = homeCoordinates.x;
-    Y = homeCoordinates.y;
-
-    const Lengths lengths = getBeltLengths(homeCoordinates.x, homeCoordinates.y);
-    leftMotor->setCurrentPosition(lengths.left);
-    rightMotor->setCurrentPosition(lengths.right);
-
-    moving = false;
+DrawingArea Movement::getDrawingArea() {
+    return drawingArea;
 }
 
 void Movement::setOrigin()

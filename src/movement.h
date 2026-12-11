@@ -43,6 +43,17 @@ constexpr double safeXFraction = 0.2;           // Left and right margin: from d
 // Variables used for debugging:
 // constexpr int sleepDurationAfterMove_ms = 0;    // Delay after linear movement [ms], e.g. 50.
 
+// A sub-rectangle of the safe drawing area the bot is restricted to, in safe-area coordinates [mm].
+struct DrawingArea {
+    double x = 0;           // Offset from the left edge of the safe area.
+    double y = 0;           // Offset from the top edge of the safe area.
+    double width = 0;
+    double maxHeight = -1;  // <= 0 means unlimited.
+    DrawingArea() {}
+    DrawingArea(double x, double y, double width, double maxHeight) : x(x), y(y), width(width), maxHeight(maxHeight) {}
+    bool hasMaxHeight() const { return maxHeight > 0; }
+};
+
 class Movement{
 private:
     int topDistance;            // Distance between pins (d_pins) [mm].
@@ -58,7 +69,8 @@ private:
     Preferences preferences;
     double minSafeY;
     double minSafeXOffset;
-    double width;               // width of the drawing area [mm]
+    double width;               // width of the safe drawing area [mm]
+    DrawingArea drawingArea;    // Sub-area the drawing is restricted to, within the safe area.
     volatile bool moving;
     bool homed;
     double X = -1;              // Location of Pen in x [mm].
@@ -118,8 +130,12 @@ public:
     bool hasStartedHoming();
     double getWidth();
     Point getCoordinates();
-    void setTopDistance(const int distance);
-    void resumeTopDistance(const int distance);
+    // Sets the hanger distance and the drawing area within the resulting safe area.
+    // Returns false and leaves the current configuration untouched if the area is invalid.
+    bool setDrawingArea(const int topDistance, const DrawingArea area, String &error);
+    // Checks that the area fits in the safe area for the given hanger distance.
+    static bool validateDrawingArea(const int topDistance, const DrawingArea &area, String &error);
+    DrawingArea getDrawingArea();
     int getTopDistance();
     double getPulleyDiameter();
     void setPulleyDiameter(const double diameter);

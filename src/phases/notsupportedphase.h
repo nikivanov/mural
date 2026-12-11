@@ -7,12 +7,12 @@ class NotSupportedPhase : public Phase {
     public:
     void handleCommand(AsyncWebServerRequest *request);
     void handleUpload(AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final);
-    void setTopDistance(AsyncWebServerRequest *request);
+    void setDrawingArea(AsyncWebServerRequest *request);
+    void saveDrawingArea(AsyncWebServerRequest *request);
     void setPulleyDiameter(AsyncWebServerRequest *request);
     void extendToHome(AsyncWebServerRequest *request);
     void setServo(AsyncWebServerRequest *request);
     void setPenDistance(AsyncWebServerRequest *request);
-    void resumeTopDistance(AsyncWebServerRequest *request);
     void run(AsyncWebServerRequest *request);
     void doneWithPhase(AsyncWebServerRequest *request);
     void estepsCalibration(AsyncWebServerRequest *request);
