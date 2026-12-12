@@ -16,9 +16,6 @@ class WorkspacePhase : public NotSupportedPhase {
     Movement* movement;
     Pen* pen;
     Runner* runner;
-    // Set once per chunk request (at index == 0) and read again when that
-    // same request's data finishes arriving (final == true).
-    bool isLastChunk = false;
     bool rejectUnlessReady(AsyncWebServerRequest *request);
     public:
     WorkspacePhase(PhaseManager* manager, Movement* movement, Pen* pen, Runner* runner);

@@ -6,6 +6,7 @@
 #include "pencalibrationphase.h"
 #include "workspacephase.h"
 #include "drawingphase.h"
+#include "runstore.h"
 #include "AsyncJson.h"
 #include "ArduinoJson.h"
 #include <stdexcept>
@@ -142,6 +143,8 @@ void PhaseManager::respondWithState(AsyncWebServerRequest *request) {
     root["homeX"] = homePosition.x;
     root["homeY"] = homePosition.y;
     root["freeKb"] = cachedFreeKb;
+    // From RAM: this is polled while Mural draws
+    RunStore::writeStateJson(root);
 
     root.printTo(*response);
     request->send(response);

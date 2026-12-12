@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import type { AcceptedDrawing, BackendState, Rect } from '../types'
+import type { AcceptedDrawing, BackendState, Rect, RunState } from '../types'
 import { getDrawnBounds } from '../bounds'
 import type { SvgState } from '../svgControl'
 import type { RasterImageState } from '../rasterControl'
@@ -12,6 +12,7 @@ import { Slider } from '../components/Slider'
 import { Button } from '../components/Button'
 import { AreaDiagram } from '../components/AreaDiagram'
 import { getActiveArea, getPlacedHeight } from '../drawingArea'
+import { buildRunMeta } from '../run'
 
 
 interface Props {
@@ -19,6 +20,10 @@ interface Props {
   svgState?: SvgState
   imageState?: RasterImageState
   renderer: RendererDefinition
+  /** The multicolor run in progress: its settings can't change, and its drawn layers are ticked */
+  run?: RunState
+  /** Channel to select at first, e.g. the run's next layer */
+  initialChannel?: string
   onAccept: (drawing: AcceptedDrawing) => void
   onBack: () => void
 }
@@ -52,9 +57,10 @@ function renderLeaf(
   param: RendererParamLeaf,
   params: Record<string, RendererParamValue>,
   onChange: (id: string, value: RendererParamValue) => void,
+  locked: boolean,
 ) {
   if (param.type === 'slider') {
-    const disabled = param.disabledWhen ? params[param.disabledWhen.id] === param.disabledWhen.value : false
+    const disabled = locked || (param.disabledWhen ? params[param.disabledWhen.id] === param.disabledWhen.value : false)
     return (
       <Slider
         id={param.id}
@@ -69,7 +75,7 @@ function renderLeaf(
     )
   }
   if (param.type === 'checkbox') {
-    const disabled = param.disabledWhen ? params[param.disabledWhen.id] === param.disabledWhen.value : false
+    const disabled = locked || (param.disabledWhen ? params[param.disabledWhen.id] === param.disabledWhen.value : false)
     return (
       <label className={`flex items-center gap-2 cursor-pointer ${disabled ? 'opacity-40 pointer-events-none' : ''}`}>
         <input
@@ -90,7 +96,8 @@ function renderLeaf(
         <select
           value={String(params[param.id] ?? param.default)}
           onChange={(e) => onChange(param.id, e.target.value)}
-          className="w-full bg-gray-800 border border-gray-700 text-white rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+          disabled={locked}
+          className="w-full disabled:opacity-40 bg-gray-800 border border-gray-700 text-white rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500"
         >
           {param.options.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
@@ -102,9 +109,12 @@ function renderLeaf(
   return null
 }
 
-export function DrawingPreviewScreen({ state, svgState, imageState, renderer, onAccept, onBack }: Props) {
+export function DrawingPreviewScreen({ state, svgState, imageState, renderer, run, initialChannel, onAccept, onBack }: Props) {
+  // Rendering a run's layers with other settings would throw them out of line with the drawn ones
+  const locked = !!run
   const [params, setParams] = useState<Record<string, RendererParamValue>>(() => {
     const defaults = defaultParams(renderer)
+    if (run) return { ...defaults, ...run.meta.params }
     try {
       const saved = localStorage.getItem(`muralParams_${renderer.id}`)
       if (saved) return { ...defaults, ...JSON.parse(saved) }
@@ -125,6 +135,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   // switching never re-renders.
   const channels = renderer.channels ?? null
   const [channelId, setChannelId] = useState<string>(() => {
+    if (initialChannel && channels?.some((c) => c.id === initialChannel)) return initialChannel
     const saved = localStorage.getItem(`muralChannel_${renderer.id}`)
     return saved && channels?.some((c) => c.id === saved) ? saved : ALL_CHANNELS
   })
@@ -155,8 +166,8 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   }, [])
 
   useEffect(() => {
-    localStorage.setItem(`muralParams_${renderer.id}`, JSON.stringify(params))
-  }, [params, renderer.id])
+    if (!locked) localStorage.setItem(`muralParams_${renderer.id}`, JSON.stringify(params))
+  }, [params, renderer.id, locked])
 
   useEffect(() => {
     localStorage.setItem('muralPenWidthMm', String(penWidthMm))
@@ -166,22 +177,28 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
     if (channels) localStorage.setItem(`muralChannel_${renderer.id}`, channelId)
   }, [channels, channelId, renderer.id])
 
+  /** Every channel in its own color */
+  function allChannelsPreviewUrl(): string {
+    const colored = (channels ?? []).flatMap((c) => {
+      const r = result?.channels?.find((rc) => rc.id === c.id)
+      return r ? [{ json: r.svgJson, color: c.color }] : []
+    })
+    return channelsToPreviewDataUrl(colored, previewWidth, previewHeight, penWidthMm)
+  }
+
   // Generate preview data URL when result, pen width or channel changes
   useEffect(() => {
     if (!result) return
     if (channels && result.channels) {
-      const colored = channels.flatMap((c) => {
-        const r = result.channels!.find((rc) => rc.id === c.id)
-        return r ? [{ json: r.svgJson, color: c.color }] : []
-      })
       setPreviewUrl(
         channelResult && selectedChannel
           ? jsonToPreviewDataUrl(channelResult.svgJson, previewWidth, previewHeight, penWidthMm, selectedChannel.color)
-          : channelsToPreviewDataUrl(colored, previewWidth, previewHeight, penWidthMm),
+          : allChannelsPreviewUrl(),
       )
     } else {
       setPreviewUrl(jsonToPreviewDataUrl(result.svgJson, previewWidth, previewHeight, penWidthMm))
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, channels, channelResult, selectedChannel, previewWidth, previewHeight, penWidthMm])
 
   // Recompute the plain command text once per render result — reused for
@@ -204,6 +221,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   }
 
   function handleParamChange(id: string, value: RendererParamValue) {
+    if (locked) return
     let newParams = { ...params, [id]: value }
     setParams(newParams)
     triggerRender(newParams)
@@ -213,14 +231,23 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
     if (!commandsText || !result || !previewUrl) return
     if (channels) {
       if (!channelResult || !selectedChannel || emptyChannel) return
+      // Channels with strokes, in drawing order; a run keeps the layers it started with
+      const layers = channels.flatMap((c) => {
+        const r = result.channels?.find((rc) => rc.id === c.id)
+        const inRun = run ? run.layers.includes(c.id) : !!r && r.drawDistance > 0
+        return r && inRun ? [{ id: c.id, label: c.label, color: c.color, commands: r.commands.join('\n') }] : []
+      })
       onAccept({
         commands: commandsText,
-        previewUrl,
+        // The whole picture: the workspace shows which layer is next
+        previewUrl: allChannelsPreviewUrl(),
         width: previewWidth,
         height: previewHeight,
         // Every channel's strokes, so marking the drawing's corners lines up all the passes
         bounds: unionBounds((result.channels ?? []).map((c) => getDrawnBounds(c.commands))),
-        channel: { label: selectedChannel.label, color: selectedChannel.color },
+        channel: { id: selectedChannel.id, label: selectedChannel.label, color: selectedChannel.color },
+        layers,
+        runMeta: run?.meta ?? buildRunMeta(renderer, params, { svgState, rasterState: imageState }, area),
       })
       return
     }
@@ -322,6 +349,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
                   </span>
                 )}
                 {c.label}
+                {run?.done.includes(c.id) && <span className="text-emerald-400" aria-label="drawn">✓</span>}
               </button>
             )
           })}
@@ -360,13 +388,22 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
             <span className="text-sm text-gray-300">Show on wall</span>
           </label>
         )}
-        <button
-          onClick={handleReset}
-          className="text-sm text-gray-400 hover:text-gray-200 transition-colors ml-auto"
-        >
-          Reset
-        </button>
+        {!locked && (
+          <button
+            onClick={handleReset}
+            className="text-sm text-gray-400 hover:text-gray-200 transition-colors ml-auto"
+          >
+            Reset
+          </button>
+        )}
       </div>
+
+      {locked && (
+        <p className="text-xs text-gray-400">
+          Settings are locked while the multicolor drawing is in progress, so every layer lines up. Abandon it from the
+          workspace to change them.
+        </p>
+      )}
 
       {/* Dynamic renderer params */}
       <div className="space-y-4">
@@ -376,7 +413,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
               <div key={idx} className="grid gap-4" style={{ gridTemplateColumns: `repeat(${param.items.length}, 1fr)` }}>
                 {param.items.map((item) => (
                   <div key={item.id} className={item.type === 'checkbox' ? 'flex items-end pb-1' : ''}>
-                    {renderLeaf(item, params, handleParamChange)}
+                    {renderLeaf(item, params, handleParamChange, locked)}
                   </div>
                 ))}
               </div>
@@ -384,7 +421,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
           }
           return (
             <div key={'id' in param ? param.id : idx}>
-              {renderLeaf(param, params, handleParamChange)}
+              {renderLeaf(param, params, handleParamChange, locked)}
             </div>
           )
         })}

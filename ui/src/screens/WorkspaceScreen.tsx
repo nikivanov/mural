@@ -1,4 +1,5 @@
-import type { AcceptedDrawing, BackendState, BotAction, Rect } from '../types'
+import type { AcceptedDrawing, BackendState, BotAction, Rect, RunState } from '../types'
+import { findRenderer, nextLayer } from '../run'
 import { describeArea, getActiveArea } from '../drawingArea'
 import { Card } from '../components/Card'
 import { Button } from '../components/Button'
@@ -22,6 +23,9 @@ interface Props {
   onRecalibratePen: () => void
   onAction: (action: BotAction) => void
   onDismissPending: () => void
+  /** Draw another layer of the multicolor drawing */
+  onSelectLayer: (id: string) => void
+  onAbandonRun: () => void
 }
 
 const ACTION_LABELS: Record<BotAction, string> = {
@@ -48,6 +52,56 @@ function StatusPill({ ok, label }: { ok: boolean; label: string }) {
   )
 }
 
+/** The layers of the multicolor run in progress: which are drawn, and which one Draw draws */
+function RunLayers({ run, drawing, busy, onSelect, onAbandon }: {
+  run: RunState
+  drawing: AcceptedDrawing | null
+  busy: boolean
+  onSelect: (id: string) => void
+  onAbandon: () => void
+}) {
+  const channels = findRenderer(run.meta.rendererId)?.channels ?? []
+  const next = nextLayer(run)
+  return (
+    <div className="rounded-xl bg-gray-800/60 border border-gray-700 px-4 py-3 space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs sm:text-sm text-gray-300">Multicolor drawing</span>
+        <LinkButton onClick={onAbandon}>Abandon</LinkButton>
+      </div>
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Layer to draw">
+        {run.layers.map((id) => {
+          const channel = channels.find((c) => c.id === id)
+          const done = run.done.includes(id)
+          const interrupted = run.current === id && !busy
+          const selected = drawing?.channel?.id === id
+          // Switching needs the layer's commands, which come from rendering
+          const selectable = !!drawing?.layers?.some((l) => l.id === id)
+          return (
+            <button
+              key={id}
+              role="radio"
+              aria-checked={selected}
+              disabled={!selectable}
+              onClick={() => onSelect(id)}
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm transition-colors disabled:cursor-default ${selected ? 'bg-gray-950 text-white ring-1 ring-cyan-500' : 'text-gray-300 enabled:hover:text-white'}`}
+            >
+              <span className="inline-block w-3 h-3 rounded-full shrink-0" style={{ background: channel?.color ?? '#888' }} />
+              {channel?.label ?? id}
+              {done && <span className="text-emerald-400" aria-label="drawn">✓</span>}
+              {interrupted && <span className="text-yellow-400">interrupted</span>}
+            </button>
+          )
+        })}
+      </div>
+      <p className="text-xs text-gray-400">
+        {next
+          ? `${run.done.length} of ${run.layers.length} layers drawn. Image, area and settings are locked until every layer is drawn.`
+          : 'Every layer is drawn.'}
+      </p>
+    </div>
+  )
+}
+
 function LinkButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
   return (
     <button onClick={onClick} className="text-xs sm:text-sm text-cyan-500 hover:text-cyan-300 transition-colors">
@@ -69,6 +123,8 @@ export function WorkspaceScreen({
   onRecalibratePen,
   onAction,
   onDismissPending,
+  onSelectLayer,
+  onAbandonRun,
 }: Props) {
   const area = getActiveArea(state)
   const homed = state.homed === true
@@ -85,6 +141,7 @@ export function WorkspaceScreen({
     markDrawing: canMarkDrawing ? null : 'Choose an image first',
     draw: drawing ? null : 'Choose an image first',
   }
+  const run = state.run ?? null
 
   return (
     <Card title="Workspace">
@@ -132,12 +189,22 @@ export function WorkspaceScreen({
         drawing={drawing}
         marked={marked}
         markArmMm={MARK_ARM_MM}
-        emptyText={hasUnrenderedImage ? 'The drawing area changed: render the drawing again' : 'No drawing yet'}
+        emptyText={
+          run && hasUnrenderedImage
+            ? 'Render the drawing to carry on with the multicolor drawing'
+            : hasUnrenderedImage
+            ? 'The drawing area changed: render the drawing again'
+            : 'No drawing yet'
+        }
       />
       <div className="flex items-center justify-between gap-3 text-xs sm:text-sm text-gray-400">
         <span>Area {describeArea(area)}</span>
         <LinkButton onClick={onChangeArea}>Change area</LinkButton>
       </div>
+
+      {run && (
+        <RunLayers run={run} drawing={drawing} busy={state.busy === true} onSelect={onSelectLayer} onAbandon={onAbandonRun} />
+      )}
 
       {drawing ? (
         <div className="grid grid-cols-3 gap-2">

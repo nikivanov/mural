@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { getState, enableMockMode, beginSetup, markCorners } from './api'
+import { useState, useEffect, useRef } from 'react'
+import { getState, enableMockMode, beginSetup, markCorners, setDrawingArea, resumeRun, downloadRunSource } from './api'
 import { showAlert, showConfirm, showErrorAlert } from './components/AlertModal'
 import { showHoldConfirm } from './components/HoldConfirmModal'
 import type { AcceptedDrawing, BackendState, BotAction, DrawingArea, UiPhase } from './types'
@@ -8,6 +8,7 @@ import { refitRaster, type RasterImageState } from './rasterControl'
 import type { RendererDefinition } from './renderers/index'
 import { getRenderersByInputType } from './renderers/index'
 import { getActiveArea } from './drawingArea'
+import { confirmAbandonRun, describeRunProgress, findRenderer, getRunSource, isRunLocked, nextLayer, restoreRunInput } from './run'
 
 import { LoadingScreen } from './screens/LoadingScreen'
 import { RetractBeltsScreen } from './screens/RetractBeltsScreen'
@@ -61,6 +62,14 @@ export default function App() {
   // What's on the SD card from this session, so drawing again skips the upload
   const [uploadedCommands, setUploadedCommands] = useState<string | null>(null)
 
+  // The multicolor run the loaded image belongs to. A run Mural reports with another id has to be
+  // restored first. A ref, since async flows started before a render read it.
+  const localRunIdRef = useRef<string | null>(null)
+  // The resume prompt / restore is under way, so state updates meanwhile don't start it again
+  const handlingRunRef = useRef(false)
+  // The layer of the run that Mural is drawing, started from this page
+  const drawingLayerRef = useRef<string | null>(null)
+
   const [pendingAction, setPendingActionState] = useState<BotAction | null>(loadPending)
   const [setupPenOnly, setSetupPenOnlyState] = useState(() => sessionStorage.getItem(PEN_ONLY_KEY) === 'true')
 
@@ -84,8 +93,7 @@ export default function App() {
       .catch(() => {
         if (import.meta.env.DEV) {
           const mock: BackendState = { phase: 'SelectDrawingArea', topDistance: -1, safeWidth: -1, homeX: 0, homeY: 0, safeXFraction: 0.2, safeYFraction: 0.25, homed: false, penReady: false }
-          enableMockMode(mock)
-          enterState(mock)
+          enableMockMode(mock).then(getState).then(enterState)
         } else {
           showErrorAlert('Failed to retrieve state')
         }
@@ -95,9 +103,15 @@ export default function App() {
 
   const botReady = (s: BackendState | null) => !!s && s.homed === true && s.penReady === true
 
-  /** Shows the screen for the backend's phase. Picks up a draw that was waiting for setup. */
+  /** Shows the screen for the backend's phase. Picks up a draw that was waiting for setup, and a
+   *  multicolor run this page doesn't have loaded yet. */
   function enterState(s: BackendState) {
     setBackendState(s)
+    // While Mural draws, the SD card must not be read: restore once the layer is done
+    if (s.run && s.run.meta.id !== localRunIdRef.current && s.phase !== 'Drawing') {
+      handleSavedRun(s)
+      return
+    }
     if (s.phase === 'Workspace' && pendingAction === 'draw' && drawing && botReady(s)) {
       // The Ready to Draw screen asks for confirmation, so there's no need for the banner
       setPendingAction(null)
@@ -105,6 +119,136 @@ export default function App() {
       return
     }
     setUiPhase(s.phase as UiPhase)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Multicolor runs saved on Mural
+  // ---------------------------------------------------------------------------
+
+  /** After a Mural restart, asks whether to resume the saved run. After a page reload, restores it. */
+  async function handleSavedRun(s: BackendState) {
+    if (handlingRunRef.current) return
+    handlingRunRef.current = true
+    let state = s
+    try {
+      if (!state.run!.resumed) {
+        // Mural restarted since the run was saved
+        for (;;) {
+          const resume = await showConfirm(
+            `A multicolor drawing was in progress when Mural restarted. ${describeRunProgress(state.run!)}\n\n` +
+              "Resume it to draw the remaining layers lined up with the drawn ones. Mural will use the drawing's area again.",
+            'Resume',
+            'Abandon',
+          )
+          if (resume) break
+          const after = await confirmAbandonRun()
+          if (after) {
+            handlingRunRef.current = false
+            afterRunAbandoned(after)
+            enterState(after)
+            return
+          }
+        }
+        const meta = state.run!.meta
+        const current = getActiveArea(state)
+        if (!(state.topDistance && state.topDistance > 0) || !sameArea(current, { ...meta.area })) {
+          state = await setDrawingArea({ ...meta.area })
+        }
+        state = await resumeRun()
+      }
+      await restoreRun(state)
+    } catch (err) {
+      handlingRunRef.current = false
+      const after = await confirmAbandonRun(
+        `The multicolor drawing couldn't be restored: ${err instanceof Error ? err.message : err}`,
+      ).catch(() => null)
+      if (after) {
+        afterRunAbandoned(after)
+        enterState(after)
+      } else {
+        // Try again from the start
+        location.reload()
+      }
+      return
+    }
+    handlingRunRef.current = false
+  }
+
+  /** Loads the run's image and settings, then goes on to render its next layer */
+  async function restoreRun(s: BackendState) {
+    const run = s.run!
+    const renderer = findRenderer(run.meta.rendererId)
+    if (!renderer) throw new Error(`Unknown renderer ${run.meta.rendererId}`)
+    setUiPhase('loading')
+    const input = await restoreRunInput(run.meta, await downloadRunSource())
+    localRunIdRef.current = run.meta.id
+    setSvgState(input.svgState ?? null)
+    setRasterState(input.rasterState ?? null)
+    setInputType(run.meta.inputType)
+    setSelectedRenderer(renderer)
+    setDrawing(null)
+    setAdjusting(false)
+    setBackendState(s)
+    // During setup, the workspace offers to render it once setup is done
+    setUiPhase(s.phase === 'Workspace' ? 'DrawingPreview' : (s.phase as UiPhase))
+  }
+
+  function afterRunAbandoned(s: BackendState) {
+    setBackendState(s)
+    // localRunIdRef keeps the loaded image's run id: drawing it again saves the run anew under it.
+    // A new run has to be saved before the next layer can be drawn
+    setUploadedCommands(null)
+  }
+
+  async function handleAbandonRun() {
+    try {
+      const s = await confirmAbandonRun()
+      if (s) afterRunAbandoned(s)
+    } catch (err) {
+      await showAlert(`Failed to abandon the multicolor drawing: ${err instanceof Error ? err.message : err}`)
+    }
+  }
+
+  /** Changing the image, its placement or the area would throw the remaining layers out of line,
+   *  so a run in progress has to be abandoned first. Resolves to false if the user keeps it. */
+  async function abandonRunFirst(what: string): Promise<boolean> {
+    if (!isRunLocked(backendState)) return true
+    try {
+      const s = await confirmAbandonRun(`To ${what}, the multicolor drawing in progress has to be abandoned.`)
+      if (!s) return false
+      afterRunAbandoned(s)
+      return true
+    } catch (err) {
+      await showAlert(`Failed to abandon the multicolor drawing: ${err instanceof Error ? err.message : err}`)
+      return false
+    }
+  }
+
+  function handleSelectLayer(id: string) {
+    const layer = drawing?.layers?.find((l) => l.id === id)
+    if (!drawing || !layer) return
+    const { commands, ...channel } = layer
+    setDrawing({ ...drawing, commands, channel })
+  }
+
+  /** A layer started from this page is done: move on to the next one */
+  function handleLayerFinished(s: BackendState) {
+    const layer = drawingLayerRef.current
+    drawingLayerRef.current = null
+    if (!layer || !drawing?.runMeta) return
+    if (s.run?.meta.id === drawing.runMeta.id) {
+      const next = nextLayer(s.run)
+      const nextDrawing = next ? drawing.layers?.find((l) => l.id === next) : undefined
+      if (nextDrawing) {
+        const { commands, ...channel } = nextDrawing
+        setDrawing({ ...drawing, commands, channel })
+      }
+    } else if (!s.run) {
+      // Mural deletes the run once every layer is drawn
+      localRunIdRef.current = null
+      setDrawing({ ...drawing, runMeta: undefined })
+      showAlert('Every layer of the multicolor drawing is drawn.')
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -149,12 +293,14 @@ export default function App() {
   // Image pipeline
   // ---------------------------------------------------------------------------
 
-  function handleChooseImage() {
+  async function handleChooseImage() {
+    if (!(await abandonRunFirst('choose a new image'))) return
     setAdjusting(false)
     setUiPhase('InputSelect')
   }
 
-  function handleAdjustImage() {
+  async function handleAdjustImage() {
+    if (!(await abandonRunFirst('move or zoom the image'))) return
     setAdjusting(true)
     setUiPhase(inputType === 'raster' ? 'RasterSelect' : 'SvgSelect')
   }
@@ -225,7 +371,10 @@ export default function App() {
   }
 
   function handleBackFromDrawingPreview() {
-    if (inputType === 'raster' && getRenderersByInputType('raster').length === 1) {
+    if (isRunLocked(backendState)) {
+      // The run's renderer and image are fixed
+      setUiPhase('Workspace')
+    } else if (inputType === 'raster' && getRenderersByInputType('raster').length === 1) {
       setUiPhase('RasterSelect')
     } else {
       setUiPhase('ChooseRenderer')
@@ -233,6 +382,7 @@ export default function App() {
   }
 
   function handleDrawingAccepted(accepted: AcceptedDrawing) {
+    if (accepted.runMeta) localRunIdRef.current = accepted.runMeta.id
     setDrawing(accepted)
     setAdjusting(false)
     setUiPhase('Workspace')
@@ -338,6 +488,8 @@ export default function App() {
   }
 
   function handleUploadDone(s: BackendState) {
+    // The upload saved the run on Mural, if it wasn't there
+    if (drawing?.runMeta) localRunIdRef.current = drawing.runMeta.id
     setUploadedCommands(drawing?.commands ?? null)
     setBackendState(s)
     setUiPhase('ReadyToDraw')
@@ -349,9 +501,17 @@ export default function App() {
     setUiPhase('Workspace')
   }
 
+  function handleDrawStarted(s: BackendState) {
+    if (drawing?.runMeta && drawing.channel) drawingLayerRef.current = drawing.channel.id
+    enterState(s)
+  }
+
   function handleDrawingState(s: BackendState) {
     setBackendState(s)
-    if (s.phase !== 'Drawing') enterState(s)
+    if (s.phase !== 'Drawing') {
+      handleLayerFinished(s)
+      enterState(s)
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -416,7 +576,9 @@ export default function App() {
           drawing={drawing}
           hasUnrenderedImage={!drawing && !!(svgState || rasterState)}
           pendingAction={pendingAction}
-          onChangeArea={() => setUiPhase('ChooseArea')}
+          onChangeArea={async () => {
+            if (await abandonRunFirst('change the drawing area')) setUiPhase('ChooseArea')
+          }}
           onChooseImage={handleChooseImage}
           onAdjustImage={handleAdjustImage}
           onRender={handleRender}
@@ -424,6 +586,8 @@ export default function App() {
           onRecalibratePen={handleRecalibratePen}
           onAction={handleAction}
           onDismissPending={() => setPendingAction(null)}
+          onSelectLayer={handleSelectLayer}
+          onAbandonRun={handleAbandonRun}
         />
       )
       break
@@ -472,6 +636,8 @@ export default function App() {
           svgState={svgState ?? undefined}
           imageState={rasterState ?? undefined}
           renderer={selectedRenderer!}
+          run={isRunLocked(backendState) ? backendState!.run : undefined}
+          initialChannel={backendState?.run ? nextLayer(backendState.run) ?? undefined : undefined}
           onAccept={handleDrawingAccepted}
           onBack={handleBackFromDrawingPreview}
         />
@@ -481,6 +647,16 @@ export default function App() {
       currentScreen = (
         <UploadProgressScreen
           commands={drawing!.commands}
+          state={backendState!}
+          run={
+            drawing!.runMeta
+              ? {
+                  meta: drawing!.runMeta,
+                  layers: drawing!.layers?.map((l) => l.id) ?? [],
+                  source: getRunSource({ svgState: svgState ?? undefined, rasterState: rasterState ?? undefined }),
+                }
+              : undefined
+          }
           onDone={handleUploadDone}
           onError={handleUploadError}
         />
@@ -489,7 +665,8 @@ export default function App() {
     case 'ReadyToDraw':
       currentScreen = (
         <ReadyToDrawScreen
-          onStarted={enterState}
+          layer={drawing?.runMeta && drawing.channel ? drawing.channel : undefined}
+          onStarted={handleDrawStarted}
           onBack={() => setUiPhase('Workspace')}
         />
       )

@@ -1,6 +1,7 @@
 #ifndef Runner_h
 #define Runner_h
 #include <vector>
+#include <functional>
 #include "movement.h"
 #include "tasks/task.h"
 #include "pen.h"
@@ -43,12 +44,15 @@ class Runner {
     std::vector<Task*> queue;
     size_t queueIx = 0;
     bool loggedClamp = false;
+    // Called when the current drawing job runs to the end
+    std::function<void()> onDrawingDone;
     Movement::Point toSafeCoordinates(double x, double y);
     void queueMove(double safeX, double safeY);
     public:
     Runner(Movement *movement, Pen *pen, Display *display);
     // Draws the commands uploaded to the SD card. Throws if the file is missing or malformed.
-    void start(int speed);
+    // onDone is called from run() once the drawing is finished and Mural is back home.
+    void start(int speed, std::function<void()> onDone = nullptr);
     // Draws an L-shaped mark of armLength mm pointing inwards at each corner of rect,
     // which is in drawing-area coordinates and must already lie inside the area.
     void startMarks(MarkRect rect, double armLength);

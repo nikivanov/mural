@@ -60,6 +60,37 @@ export interface BackendState {
   /** The rectangle whose corners were marked last, in safe-area coordinates (mm) */
   markedRect?: Rect
   freeKb?: number
+  /** The multicolor run in progress, once one of its layers has started drawing */
+  run?: RunState
+}
+
+/** What the UI saves on Mural to rebuild a multicolor drawing after a restart or reload.
+ *  The firmware stores it as is. */
+export interface RunMeta {
+  v: 1
+  /** New for every set of settings, to tell whether Mural already has this run's image */
+  id: string
+  rendererId: string
+  inputType: 'svg' | 'raster'
+  params: Record<string, number | boolean | string>
+  /** Image pan / zoom, see AffineTransform */
+  transform: [number, number, number, number, number, number]
+  /** The drawing area the image was fitted to */
+  area: Omit<DrawingArea, 'name'>
+  /** The file the user chose; its bytes are saved on Mural's SD card */
+  source: { name: string; type: string }
+}
+
+/** A multicolor run as Mural reports it */
+export interface RunState {
+  meta: RunMeta
+  /** Layer (channel) ids in drawing order */
+  layers: string[]
+  done: string[]
+  /** Layer being drawn, or interrupted by a restart when Mural isn't busy */
+  current: string | null
+  /** False until the user chooses to resume a run saved before Mural restarted */
+  resumed: boolean
 }
 
 /** Internal UI phase — extends backend phases with SVG pipeline sub-states */
@@ -90,7 +121,18 @@ export interface AcceptedDrawing {
   /** Extent of the pen-down strokes; null if nothing is drawn */
   bounds: Rect | null
   /** For multi-channel renderers: the one channel these commands draw, i.e. which marker to load */
-  channel?: { label: string; color: string }
+  channel?: DrawingLayer
+  /** For multi-channel renderers: every channel with strokes, in drawing order, so the next one
+   *  can be drawn without rendering again */
+  layers?: (DrawingLayer & { commands: string })[]
+  /** For multi-channel renderers: what to save on Mural so the run can be resumed */
+  runMeta?: RunMeta
+}
+
+export interface DrawingLayer {
+  id: string
+  label: string
+  color: string
 }
 
 export type InfillDensity = 0 | 1 | 2 | 3 | 4

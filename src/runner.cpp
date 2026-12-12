@@ -57,12 +57,13 @@ void Runner::initTaskProvider() {
     queue.push_back(new InterpolatingMovementTask(movement, homeCoordinates, speed));
 }
 
-void Runner::start(int speed) {
+void Runner::start(int speed, std::function<void()> onDone) {
     if (!stopped) {
         throw std::invalid_argument("busy");
     }
     this->speed = speed;
     initTaskProvider();
+    onDrawingDone = onDone;
     job = Drawing;
     currentTask = getNextTask();
     currentTask->startRunning();
@@ -164,7 +165,15 @@ void Runner::finish() {
     queueIx = 0;
     stopped = true;
     Serial.println(job == Drawing ? "Drawing finished" : "Marking finished");
+    std::function<void()> done;
+    if (job == Drawing) {
+        done = onDrawingDone;
+    }
+    onDrawingDone = nullptr;
     job = None;
+    if (done) {
+        done();
+    }
 }
 
 // Commands are in drawing-area coordinates. Keep them inside the drawing area, then
