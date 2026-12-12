@@ -46,7 +46,7 @@ export function DrawingScreen({ state, onState }: Props) {
           <div className="w-10 h-10 border-4 border-gray-700 border-t-cyan-500 rounded-full animate-spin" />
         </div>
       ) : (
-        <ProgressBar label="Progress" value={state.progress ?? 0} animated color="indigo" />
+        <ProgressBar label="Progress" value={state.progress ?? 0} animated color="indigo" showValue />
       )}
     </Card>
   )
