@@ -2,6 +2,7 @@ import { renderCommandsToSvgJson } from "./toSvgJson";
 import { renderSvgJsonToCommands } from "./toCommands";
 import { vectorizeImageData } from './vectorizer';
 import { renderRasterZigZag } from './zigzag';
+import { cmykInks, type CmykInk } from './cmyk';
 import { renderFiniteCurve } from './finiteCurve';
 import { InfillDensities, RequestTypes } from "./types";
 
@@ -74,16 +75,22 @@ function isVectorizeRequest(obj: any): obj is RequestTypes.VectorizeRequest {
 
 function renderZigZag(request: RequestTypes.RenderRasterZigZagRequest) {
     const result = renderRasterZigZag(request, updateStatusFn);
-    self.postMessage({
-        type: "renderer",
-        payload: {
-            commands: result.commands,
-            svgJson: result.svgJson,
-            distance: result.distance,
-            drawDistance: result.drawDistance,
-            penLiftCount: result.penLiftCount,
+    self.postMessage({ type: "renderer", payload: result });
+    if (request.ink && request.showFullColor) {
+        try {
+            const layers: { ink: CmykInk; svgJson: string }[] = [];
+            for (const ink of cmykInks) {
+                const pass = ink === request.ink ? result : renderRasterZigZag(
+                    { ...request, ink }, updateStatusFn,
+                );
+                if (pass.drawDistance > 0) layers.push({ ink, svgJson: pass.svgJson });
+            }
+            self.postMessage({ type: "proof", payload: layers });
+        } catch (error) {
+            console.error('CMYK proof failed:', error);
+            self.postMessage({ type: "proof", payload: null });
         }
-    });
+    }
 }
 
 async function renderFiniteCurveRequest(request: RequestTypes.RenderFiniteCurveRequest) {
@@ -106,6 +113,8 @@ function isRenderRasterZigZagRequest(obj: any): obj is RequestTypes.RenderRaster
         && typeof obj.heightMm === 'number'
         && typeof obj.homeX === 'number'
         && typeof obj.homeY === 'number'
+        && (obj.ink === undefined || cmykInks.includes(obj.ink))
+        && (obj.showFullColor === undefined || typeof obj.showFullColor === 'boolean')
         && typeof obj.lineSpacing === 'number'
         && typeof obj.amplitude === 'number'
         && typeof obj.brightness === 'number'

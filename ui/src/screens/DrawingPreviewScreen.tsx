@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import type { BackendState } from '../types'
+import { cmykInks, type CmykInk, type BackendState } from '../types'
 import type { SvgState } from '../svgControl'
 import type { RasterImageState } from '../rasterControl'
 import { jsonToPreviewDataUrl, getRenderedHeight } from '../svgControl'
@@ -99,8 +99,9 @@ function renderLeaf(
   if (param.type === 'select') {
     return (
       <div className="space-y-1">
-        <label className="text-xs text-gray-400 uppercase tracking-wide">{param.label}</label>
+        <label htmlFor={param.id} className="text-xs text-gray-400 uppercase tracking-wide">{param.label}</label>
         <select
+          id={param.id}
           value={String(params[param.id] ?? param.default)}
           onChange={(e) => onChange(param.id, e.target.value)}
           className="w-full bg-gray-800 border border-gray-700 text-white rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500"
@@ -125,6 +126,13 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
     return defaults
   })
   const { render, isRendering, status, result } = useWorkerRenderer()
+  const ink = renderer.id === 'cmykZigZag' ? params.ink as CmykInk : null
+  const emptyPass = !!ink && result?.drawDistance === 0
+  const canAccept = !!result?.commands.length && !emptyPass
+  const [showFullColor, setShowFullColor] = useState(false)
+  const [previewError, setPreviewError] = useState(false)
+  const [painting, setPainting] = useState(false)
+  const previewBusy = isRendering || painting
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [enlarged, setEnlarged] = useState(false)
@@ -171,11 +179,35 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
 
   // Generate preview data URL when result or pen width changes
   useEffect(() => {
-    if (result) {
-      const url = jsonToPreviewDataUrl(result.svgJson, previewWidth, previewHeight, penWidthMm)
-      setPreviewUrl(url)
+    if (!result) {
+      setPainting(false)
+      return
     }
-  }, [result, previewWidth, previewHeight, penWidthMm])
+    const abort = new AbortController()
+    const layers = ink
+      ? showFullColor ? result.proofLayers : [{ ink, svgJson: result.svgJson }]
+      : result.svgJson
+    setPreviewError(false)
+    if (layers === undefined) {
+      setPainting(false)
+      if (!isRendering) {
+        setPreviewUrl(null)
+        setPreviewError(true)
+      }
+      return
+    }
+    setPainting(true)
+    jsonToPreviewDataUrl(layers, previewWidth, previewHeight, penWidthMm, abort.signal)
+      .then(url => { if (!abort.signal.aborted) setPreviewUrl(url) })
+      .catch(err => {
+        if (abort.signal.aborted) return
+        console.error('Preview failed:', err)
+        setPreviewUrl(null)
+        setPreviewError(true)
+      })
+      .finally(() => { if (!abort.signal.aborted) setPainting(false) })
+    return () => abort.abort()
+  }, [result, isRendering, ink, showFullColor, previewWidth, previewHeight, penWidthMm])
 
   // Recompute the plain command text once per render result — reused for
   // upload, size drives the thermometer. Don't clear it while re-rendering
@@ -187,8 +219,8 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
     setCommandsText(result.commands.join('\n'))
   }, [result])
 
-  function triggerRender(p: Record<string, RendererParamValue>) {
-    render(renderer, { svgState, imageState }, p, state)
+  function triggerRender(p: Record<string, RendererParamValue>, fullColor = showFullColor, keepSelected = false) {
+    render(renderer, { svgState, imageState }, { ...p, showFullColor: fullColor }, state, keepSelected)
   }
 
   function handleParamChange(id: string, value: RendererParamValue) {
@@ -198,8 +230,8 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   }
 
   function handleAccept() {
-    if (!commandsText) return
-    onAccept(commandsText)
+    if (!canAccept) return
+    onAccept(result.commands.join('\n'))
   }
 
   function handleReset() {
@@ -225,9 +257,9 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
       >
         {contextActive ? (
           <div
-            className={`absolute inset-0 flex items-center justify-center ${isRendering ? 'cursor-wait' : 'cursor-zoom-in'}`}
+            className={`absolute inset-0 flex items-center justify-center ${previewBusy ? 'cursor-wait' : 'cursor-zoom-in'}`}
             style={{ ...hatchStyle, containerType: 'size' }}
-            onClick={() => { if (!isRendering) setEnlarged(true) }}
+            onClick={() => { if (!previewBusy) setEnlarged(true) }}
           >
             {/* Canvas context — contain-fit into the stable container without distorting its aspect ratio */}
             <div
@@ -243,7 +275,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
               <img
                 src={previewUrl!}
                 alt="Render preview"
-                className={`transition-opacity duration-150 ${isRendering ? 'opacity-40' : 'opacity-100'}`}
+                className={`transition-opacity duration-150 ${previewBusy ? 'opacity-40' : 'opacity-100'}`}
                 style={contextDrawingStyle}
               />
               {/* Dimension annotations (mm) */}
@@ -263,7 +295,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
               <div className={`${dimLineClass} border-l`} style={{ left: `${ctxRightGapXPct}%`, top: `${ctxDrawingTopPct}%`, bottom: 0 }} />
               <DimLabel left={`${ctxRightGapXPct}%`} top={`${ctxMidYPct}%`}>{fmtMm(previewHeight)}</DimLabel>
             </div>
-            {isRendering && (
+            {previewBusy && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
                 <div className="w-8 h-8 border-2 border-gray-600 border-t-cyan-500 rounded-full animate-spin" />
               </div>
@@ -275,11 +307,11 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
               <img
                 src={previewUrl}
                 alt="Render preview"
-                onClick={() => { if (!isRendering) setEnlarged(true) }}
-                className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-150 ${isRendering ? 'opacity-40 cursor-wait' : 'opacity-100 cursor-zoom-in'}`}
+                onClick={() => { if (!previewBusy) setEnlarged(true) }}
+                className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-150 ${previewBusy ? 'opacity-40 cursor-wait' : 'opacity-100 cursor-zoom-in'}`}
               />
             )}
-            {isRendering && (
+            {previewBusy && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                 <div className="w-8 h-8 border-2 border-gray-600 border-t-cyan-500 rounded-full animate-spin" />
               </div>
@@ -306,6 +338,9 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
       <p className="text-center text-xs 2xl:text-sm text-gray-400 min-h-[1rem]">
         {isRendering
           ? (status || 'Rendering…')
+          : painting ? 'Rendering preview…'
+          : previewError || (status === 'Error' && !result) ? 'Could not render the preview.'
+          : emptyPass ? 'No strokes for this ink at these settings.'
           : result
           ? <>
               Total:{' '}
@@ -338,6 +373,22 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
           Reset
         </button>
       </div>
+
+      {ink && (
+        <label className="flex items-center gap-2 cursor-pointer text-sm text-gray-300">
+          <input
+            type="checkbox"
+            checked={showFullColor}
+            onChange={(e) => {
+              const checked = e.target.checked
+              setShowFullColor(checked)
+              if ((checked && !result?.proofLayers) || isRendering) triggerRender(params, checked, true)
+            }}
+            className="w-4 h-4 rounded accent-cyan-500"
+          />
+          Show full color
+        </label>
+      )}
 
       {/* Dynamic renderer params */}
       <div className="space-y-4">
@@ -395,8 +446,8 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
         )
       })()}
 
-      <Button onClick={handleAccept} disabled={!commandsText || isRendering}>
-        Accept
+      <Button onClick={handleAccept} disabled={!canAccept}>
+        {ink ? `Accept ${cmykInks[ink].name} pass` : 'Accept'}
       </Button>
       <Button variant="secondary" onClick={onBack}>
         Back

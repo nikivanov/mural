@@ -41,12 +41,15 @@ export function renderRasterZigZag(
     request: RequestTypes.RenderRasterZigZagRequest,
     updateStatus: updateStatusFn,
 ): { commands: string[]; svgJson: string; distance: number; drawDistance: number; penLiftCount: number } {
-    const { imageData, widthMm, heightMm, homeX, homeY, lineSpacing, amplitude, brightness, contrast, blackPoint, whitePoint, gamma, angle, continuousPath, liftOnTransparent, imageLeft, imageTop, imageRight, imageBottom } = request;
+    const { imageData, widthMm, heightMm, homeX, homeY, lineSpacing, brightness, contrast, blackPoint, whitePoint, gamma, imageLeft, imageTop, imageRight, imageBottom, ink } = request;
+    const amplitude = ink && request.amplitude === 0 ? lineSpacing * 0.46 : request.amplitude;
+    const continuousPath = !ink && request.continuousPath;
+    const liftOnTransparent = !!ink || request.liftOnTransparent;
 
     updateStatus('Sampling image');
-    const field = createRasterField(imageData, widthMm, heightMm, { brightness, contrast, blackPoint, whitePoint, gamma });
+    const field = createRasterField(imageData, widthMm, heightMm, { brightness, contrast, blackPoint, whitePoint, gamma }, ink);
 
-    const angleRad = (angle * Math.PI) / 180;
+    const angleRad = (request.angle * Math.PI) / 180;
     // lineDir: direction along the scan line
     // perpDir: direction between scan lines (zig-zag displacement direction)
     const lineDx = Math.cos(angleRad);
@@ -101,7 +104,8 @@ export function renderRasterZigZag(
             const x_mm = ox + t * lineDx;
             const y_mm = oy + t * lineDy;
             const { darkness, alpha } = samplePixel(x_mm, y_mm);
-            alphas.push(alpha);
+            // Very faint areas of a separation should expose the wall between strokes.
+            alphas.push(ink && darkness <= 0.045 ? 0 : alpha);
             const sign = j % 2 === 0 ? 1 : -1;
             const rawX = x_mm + sign * darkness * amplitude * perpDx;
             const rawY = y_mm + sign * darkness * amplitude * perpDy;
@@ -132,24 +136,26 @@ export function renderRasterZigZag(
             activePoints.reverse();
             activeAlphas.reverse();
         }
-        drawnLineCount++;
 
         // Split the line into sub-segments wherever a fully transparent pixel is encountered.
         const segments: { x: number; y: number }[][] = [];
         if (liftOnTransparent) {
+            const minimumPoints = ink ? 2 : 1;
             let current: { x: number; y: number }[] = [];
             for (let i = 0; i < activePoints.length; i++) {
-                if (activeAlphas[i] === 0) {
-                    if (current.length > 0) { segments.push(current); current = []; }
-                } else {
+                if (activeAlphas[i] !== 0) {
                     current.push(activePoints[i]);
+                } else if (current.length) {
+                    if (current.length >= minimumPoints) segments.push(current);
+                    current = [];
                 }
             }
-            if (current.length > 0) segments.push(current);
+            if (current.length >= minimumPoints) segments.push(current);
         } else {
             segments.push(activePoints);
         }
-        if (segments.length === 0) continue;
+        if (ink && segments.length === 0) continue;
+        drawnLineCount++;
 
         for (let si = 0; si < segments.length; si++) {
             const seg = segments[si];

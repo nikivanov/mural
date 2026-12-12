@@ -6,6 +6,16 @@ Discord: https://discord.gg/J3ZautHMTw
 
 # Additional Information
 
+## CMYK zig-zag
+
+Choose **Raster Image → CMYK Zig-Zag** and select the ink for the current pass.
+The **Angle** slider sets the scan direction. Check **Show full color** to
+preview all inks with the current settings. **Accept** uploads the selected
+ink. The zig-zags grow taller where the image needs more of that ink.
+Print yellow, magenta, cyan, and black as separate drawings, skipping any
+empty passes. Use the same image placement, scale, and
+wall setup for every pass so the colors line up.
+
 ## Positioning of the Drawing on the Wall
 
 Here's how the image is prepared and drawn:
