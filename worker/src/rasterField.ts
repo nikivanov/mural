@@ -1,4 +1,8 @@
+export type RasterChannel = 'luma' | 'cyan' | 'magenta' | 'yellow' | 'black';
+
 export type RasterFieldOpts = {
+    /** Which quantity becomes darkness: luma (default), or one CMYK ink's coverage */
+    channel?: RasterChannel;
     brightness: number;
     contrast: number;
     blackPoint: number;
@@ -28,7 +32,7 @@ export type RasterField = {
 const MAX_FIELD_DIM = 1600;
 
 /**
- * Precomputes a darkness field from an image: luma composited against white,
+ * Precomputes a darkness field from an image: luma (or one CMYK ink) composited against white,
  * brightness/contrast, black/white point levels, then a gamma curve
  * (darkness^gamma; gamma 1 = linear). A summed-area table enables O(1)
  * area-averaged queries, so samples represent the ink footprint rather than
@@ -42,6 +46,7 @@ export function createRasterField(
 ): RasterField {
     const { data, width: srcW, height: srcH } = imageData;
     const { brightness, contrast, blackPoint, whitePoint, gamma } = opts;
+    const channel = opts.channel ?? 'luma';
 
     const scale = Math.min(1, MAX_FIELD_DIM / Math.max(srcW, srcH));
     const w = Math.max(1, Math.round(srcW * scale));
@@ -52,6 +57,12 @@ export function createRasterField(
     const count = new Uint32Array(w * h);
 
     const contrastFactor = (259 * (contrast + 255)) / (255 * (259 - contrast));
+    /** Brightness/contrast on a 0-255 value, returned as 0-1 */
+    const adjust = (v: number): number => {
+        v += brightness * (128 / 100);
+        if (contrast !== 0) v = contrastFactor * (v - 127.5) + 127.5;
+        return Math.max(0, Math.min(255, v)) / 255;
+    };
 
     for (let sy = 0; sy < srcH; sy++) {
         const by = Math.min(h - 1, Math.floor((sy * h) / srcH));
@@ -60,11 +71,26 @@ export function createRasterField(
             const i = (sy * srcW + sx) * 4;
             const a = data[i + 3] / 255;
             // Composite against white so transparent areas read as white (not black).
-            let luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-            luma = luma * a + 255 * (1 - a);
-            luma += brightness * (128 / 100);
-            if (contrast !== 0) luma = contrastFactor * (luma - 127.5) + 127.5;
-            let t = Math.max(0, Math.min(255, luma)) / 255;
+            // t is the lightness of the chosen channel: 1 = no ink, 0 = full ink.
+            let t: number;
+            if (channel === 'luma') {
+                const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+                t = adjust(luma * a + 255 * (1 - a));
+            } else {
+                const r = adjust(data[i] * a + 255 * (1 - a));
+                const g = adjust(data[i + 1] * a + 255 * (1 - a));
+                const b = adjust(data[i + 2] * a + 255 * (1 - a));
+                // Naive CMYK with full gray component replacement: black carries all the gray.
+                const k = 1 - Math.max(r, g, b);
+                let ink: number;
+                if (channel === 'black') ink = k;
+                else if (k >= 1) ink = 0;
+                else {
+                    const v = channel === 'cyan' ? r : channel === 'magenta' ? g : b;
+                    ink = (1 - v - k) / (1 - k);
+                }
+                t = 1 - ink;
+            }
             t = whitePoint > blackPoint
                 ? (Math.max(blackPoint, Math.min(whitePoint, t)) - blackPoint) / (whitePoint - blackPoint)
                 : 0.5;

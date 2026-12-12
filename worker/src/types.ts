@@ -79,6 +79,32 @@ export namespace RequestTypes {
         placement?: Placement,
     }
 
+    export type RenderCmykZigZagRequest = {
+        type: 'renderCmykZigZag',
+        imageData: ImageData,
+        widthMm: number,
+        heightMm: number,
+        homeX: number,
+        homeY: number,
+        lineSpacing: number,
+        amplitude: number,
+        brightness: number,
+        contrast: number,
+        blackPoint: number,
+        whitePoint: number,
+        gamma: number,
+        /** Rotates all four channels' scan lines together (degrees) */
+        angleOffset: number,
+        /** Pen lifts where a channel's darkness (0..1) is below this */
+        liftBelow: number,
+        continuousPath: boolean,
+        imageLeft: number,
+        imageTop: number,
+        imageRight: number,
+        imageBottom: number,
+        placement?: Placement,
+    }
+
     export type RenderFiniteCurveRequest = {
         type: 'renderFiniteCurve',
         imageData: ImageData,

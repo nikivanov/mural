@@ -89,11 +89,25 @@ export interface AcceptedDrawing {
   height: number
   /** Extent of the pen-down strokes; null if nothing is drawn */
   bounds: Rect | null
+  /** For multi-channel renderers: the one channel these commands draw, i.e. which marker to load */
+  channel?: { label: string; color: string }
 }
 
 export type InfillDensity = 0 | 1 | 2 | 3 | 4
 
 export interface RenderResult {
+  commands: string[]
+  svgJson: string
+  distance: number
+  drawDistance: number
+  penLiftCount: number
+  /** Multi-channel renderers: one drawing per channel. The top-level distances are their totals. */
+  channels?: ChannelResult[]
+}
+
+/** One channel of a multi-channel render, drawn as its own job with its own marker */
+export interface ChannelResult {
+  id: string
   commands: string[]
   svgJson: string
   distance: number

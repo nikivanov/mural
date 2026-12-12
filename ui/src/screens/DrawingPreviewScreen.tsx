@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react'
-import type { AcceptedDrawing, BackendState } from '../types'
+import type { AcceptedDrawing, BackendState, Rect } from '../types'
 import { getDrawnBounds } from '../bounds'
 import type { SvgState } from '../svgControl'
 import type { RasterImageState } from '../rasterControl'
-import { jsonToPreviewDataUrl, getRenderedHeight } from '../svgControl'
+import { jsonToPreviewDataUrl, channelsToPreviewDataUrl, getRenderedHeight } from '../svgControl'
 import { getRasterRenderedHeight } from '../rasterControl'
 import { type RendererDefinition, type RendererParamLeaf, type RendererParamValue } from '../renderers/index'
 import { useWorkerRenderer } from '../hooks/useWorkerRenderer'
@@ -33,6 +33,19 @@ function defaultParams(renderer: RendererDefinition): Record<string, RendererPar
     }
   }
   return p
+}
+
+/** Picker value that shows every channel together; preview only, it can't be drawn */
+const ALL_CHANNELS = 'all'
+
+function unionBounds(rects: (Rect | null)[]): Rect | null {
+  const present = rects.filter((r): r is Rect => r !== null)
+  if (present.length === 0) return null
+  const x = Math.min(...present.map((r) => r.x))
+  const y = Math.min(...present.map((r) => r.y))
+  const right = Math.max(...present.map((r) => r.x + r.width))
+  const bottom = Math.max(...present.map((r) => r.y + r.height))
+  return { x, y, width: right - x, height: bottom - y }
 }
 
 function renderLeaf(
@@ -108,6 +121,19 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   )
   const [commandsText, setCommandsText] = useState<string | null>(null)
 
+  // Multi-channel renderers: which channel to preview and draw. Not a render param, so
+  // switching never re-renders.
+  const channels = renderer.channels ?? null
+  const [channelId, setChannelId] = useState<string>(() => {
+    const saved = localStorage.getItem(`muralChannel_${renderer.id}`)
+    return saved && channels?.some((c) => c.id === saved) ? saved : ALL_CHANNELS
+  })
+  const selectedChannel = channels?.find((c) => c.id === channelId) ?? null
+  const channelResult = selectedChannel ? result?.channels?.find((c) => c.id === selectedChannel.id) ?? null : null
+  // What the status row describes: one channel, or for "All" every channel's totals
+  const stats = channelResult ?? result
+  const mustPickChannel = !!channels && !selectedChannel
+
   // The worker returns the drawing placed in the drawing area: full area width,
   // and no taller than the area's max height.
   const area = getActiveArea(state)
@@ -134,13 +160,27 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
     localStorage.setItem('muralPenWidthMm', String(penWidthMm))
   }, [penWidthMm])
 
-  // Generate preview data URL when result or pen width changes
   useEffect(() => {
-    if (result) {
-      const url = jsonToPreviewDataUrl(result.svgJson, previewWidth, previewHeight, penWidthMm)
-      setPreviewUrl(url)
+    if (channels) localStorage.setItem(`muralChannel_${renderer.id}`, channelId)
+  }, [channels, channelId, renderer.id])
+
+  // Generate preview data URL when result, pen width or channel changes
+  useEffect(() => {
+    if (!result) return
+    if (channels && result.channels) {
+      const colored = channels.flatMap((c) => {
+        const r = result.channels!.find((rc) => rc.id === c.id)
+        return r ? [{ json: r.svgJson, color: c.color }] : []
+      })
+      setPreviewUrl(
+        channelResult && selectedChannel
+          ? jsonToPreviewDataUrl(channelResult.svgJson, previewWidth, previewHeight, penWidthMm, selectedChannel.color)
+          : channelsToPreviewDataUrl(colored, previewWidth, previewHeight, penWidthMm),
+      )
+    } else {
+      setPreviewUrl(jsonToPreviewDataUrl(result.svgJson, previewWidth, previewHeight, penWidthMm))
     }
-  }, [result, previewWidth, previewHeight, penWidthMm])
+  }, [result, channels, channelResult, selectedChannel, previewWidth, previewHeight, penWidthMm])
 
   // Recompute the plain command text once per render result — reused for
   // upload, size drives the thermometer. Don't clear it while re-rendering
@@ -149,8 +189,13 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   // the page on every slider drag.
   useEffect(() => {
     if (!result) return
-    setCommandsText(result.commands.join('\n'))
-  }, [result])
+    if (channels) {
+      // Only a single channel can be uploaded; "All" is a preview
+      setCommandsText(channelResult ? channelResult.commands.join('\n') : null)
+    } else {
+      setCommandsText(result.commands.join('\n'))
+    }
+  }, [result, channels, channelResult])
 
   function triggerRender(p: Record<string, RendererParamValue>) {
     render(renderer, { svgState, imageState }, p, state)
@@ -164,6 +209,19 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
 
   function handleAccept() {
     if (!commandsText || !result || !previewUrl) return
+    if (channels) {
+      if (!channelResult || !selectedChannel) return
+      onAccept({
+        commands: commandsText,
+        previewUrl,
+        width: previewWidth,
+        height: previewHeight,
+        // Every channel's strokes, so marking the drawing's corners lines up all the passes
+        bounds: unionBounds((result.channels ?? []).map((c) => getDrawnBounds(c.commands))),
+        channel: { label: selectedChannel.label, color: selectedChannel.color },
+      })
+      return
+    }
     onAccept({
       commands: commandsText,
       previewUrl,
@@ -239,18 +297,46 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
         </div>
       )}
 
+      {/* Channel picker for multi-pass renderers */}
+      {channels && (
+        <div className="flex rounded-xl border border-gray-700 bg-gray-800 p-1 gap-1" role="radiogroup" aria-label="Channel">
+          {[{ id: ALL_CHANNELS, label: 'All', color: null as string | null }, ...channels].map((c) => {
+            const active = c.id === channelId
+            return (
+              <button
+                key={c.id}
+                role="radio"
+                aria-checked={active}
+                onClick={() => setChannelId(c.id)}
+                className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs sm:text-sm transition-colors ${active ? 'bg-gray-950 text-white ring-1 ring-cyan-500' : 'text-gray-400 hover:text-gray-200'}`}
+              >
+                {c.color ? (
+                  <span className="inline-block w-3 h-3 rounded-full shrink-0" style={{ background: c.color }} />
+                ) : (
+                  <span className="inline-flex w-3 h-3 rounded-full overflow-hidden shrink-0">
+                    {channels.map((ch) => <span key={ch.id} className="flex-1" style={{ background: ch.color }} />)}
+                  </span>
+                )}
+                {c.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
       {/* Status row — always present to prevent layout shift */}
       <p className="text-center text-xs 2xl:text-sm text-gray-400 min-h-[1rem]">
         {isRendering
           ? (status || 'Rendering…')
-          : result
+          : stats
           ? <>
+              {channels && <>{selectedChannel ? selectedChannel.label : 'All channels'} — </>}
               Total:{' '}
-              <span className="text-gray-200 font-medium">{(result.distance / 1000).toFixed(1)}m</span>
+              <span className="text-gray-200 font-medium">{(stats.distance / 1000).toFixed(1)}m</span>
               {' '}/ Draw:{' '}
-              <span className="text-gray-200 font-medium">{(result.drawDistance / 1000).toFixed(1)}m</span>
+              <span className="text-gray-200 font-medium">{(stats.drawDistance / 1000).toFixed(1)}m</span>
               {' '}/ Lifts:{' '}
-              <span className="text-gray-200 font-medium">{result.penLiftCount}</span>
+              <span className="text-gray-200 font-medium">{stats.penLiftCount}</span>
             </>
           : null}
       </p>
@@ -332,8 +418,14 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
         )
       })()}
 
-      <Button onClick={handleAccept} disabled={!commandsText || !previewUrl || isRendering}>
-        Use this drawing
+      {mustPickChannel && (
+        <p className="text-center text-xs text-gray-400">
+          Pick a channel to draw. Each one is drawn on its own with its marker — lightest first: {channels!.map((c) => c.label).join(', ')}.
+        </p>
+      )}
+
+      <Button onClick={handleAccept} disabled={mustPickChannel || !commandsText || !previewUrl || isRendering}>
+        {selectedChannel ? `Use ${selectedChannel.label} channel` : 'Use this drawing'}
       </Button>
       <Button variant="secondary" onClick={onBack}>
         Back

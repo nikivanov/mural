@@ -169,8 +169,14 @@ export function WorkspaceScreen({
             </Button>
           ))}
         </div>
+        {drawing?.channel && (
+          <p className="flex items-center justify-center gap-1.5 text-xs sm:text-sm text-gray-300">
+            <span className="inline-block w-3 h-3 rounded-full shrink-0" style={{ background: drawing.channel.color }} />
+            Load the {drawing.channel.label.toLowerCase()} marker before drawing
+          </p>
+        )}
         <Button onClick={() => onAction('draw')} disabled={!!hints.draw} title={hints.draw ?? undefined}>
-          Draw
+          {drawing?.channel ? `Draw ${drawing.channel.label.toLowerCase()}` : 'Draw'}
         </Button>
         {!botReady && (
           <p className="text-center text-xs text-gray-500">

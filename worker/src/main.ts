@@ -2,6 +2,7 @@ import { renderCommandsToSvgJson } from "./toSvgJson";
 import { renderSvgJsonToCommands } from "./toCommands";
 import { vectorizeImageData } from './vectorizer';
 import { renderRasterZigZag } from './zigzag';
+import { renderCmykZigZag } from './cmykZigzag';
 import { renderFiniteCurve } from './finiteCurve';
 import { InfillDensities, RequestTypes } from "./types";
 
@@ -19,6 +20,8 @@ self.onmessage = async (e: MessageEvent<any>) => {
         await render(e.data);
     } else if (isRenderRasterZigZagRequest(e.data)) {
         renderZigZag(e.data);
+    } else if (isRenderCmykZigZagRequest(e.data)) {
+        renderCmykZigZagRequest(e.data);
     } else if (isRenderFiniteCurveRequest(e.data)) {
         await renderFiniteCurveRequest(e.data);
     } else {
@@ -86,6 +89,22 @@ function renderZigZag(request: RequestTypes.RenderRasterZigZagRequest) {
     });
 }
 
+function renderCmykZigZagRequest(request: RequestTypes.RenderCmykZigZagRequest) {
+    const channels = renderCmykZigZag(request, updateStatusFn);
+    // The top-level fields describe all channels together; each channel is drawn on its own.
+    self.postMessage({
+        type: "renderer",
+        payload: {
+            commands: channels[0].commands,
+            svgJson: channels[0].svgJson,
+            distance: +channels.reduce((sum, c) => sum + c.distance, 0).toFixed(1),
+            drawDistance: +channels.reduce((sum, c) => sum + c.drawDistance, 0).toFixed(1),
+            penLiftCount: channels.reduce((sum, c) => sum + c.penLiftCount, 0),
+            channels,
+        }
+    });
+}
+
 async function renderFiniteCurveRequest(request: RequestTypes.RenderFiniteCurveRequest) {
     const result = await renderFiniteCurve(request, updateStatusFn);
     self.postMessage({
@@ -114,6 +133,28 @@ function isRenderRasterZigZagRequest(obj: any): obj is RequestTypes.RenderRaster
         && typeof obj.whitePoint === 'number'
         && typeof obj.gamma === 'number'
         && typeof obj.angle === 'number'
+        && typeof obj.continuousPath === 'boolean'
+        && typeof obj.imageLeft === 'number'
+        && typeof obj.imageTop === 'number'
+        && typeof obj.imageRight === 'number'
+        && typeof obj.imageBottom === 'number';
+}
+
+function isRenderCmykZigZagRequest(obj: any): obj is RequestTypes.RenderCmykZigZagRequest {
+    return typeof obj === 'object' && obj !== null && obj.type === 'renderCmykZigZag'
+        && typeof obj.widthMm === 'number'
+        && typeof obj.heightMm === 'number'
+        && typeof obj.homeX === 'number'
+        && typeof obj.homeY === 'number'
+        && typeof obj.lineSpacing === 'number'
+        && typeof obj.amplitude === 'number'
+        && typeof obj.brightness === 'number'
+        && typeof obj.contrast === 'number'
+        && typeof obj.blackPoint === 'number'
+        && typeof obj.whitePoint === 'number'
+        && typeof obj.gamma === 'number'
+        && typeof obj.angleOffset === 'number'
+        && typeof obj.liftBelow === 'number'
         && typeof obj.continuousPath === 'boolean'
         && typeof obj.imageLeft === 'number'
         && typeof obj.imageTop === 'number'

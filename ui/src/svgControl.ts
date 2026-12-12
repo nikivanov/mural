@@ -244,8 +244,31 @@ function splitLongPaths(scope: paper.PaperScope) {
 
 /** Converts Paper.js JSON back to a canvas data URL for preview.
  *  penWidthMm: physical pen stroke width — used to set correct stroke thickness and
- *  upscale the canvas so thin strokes remain visible. Defaults to 1mm. */
-export function jsonToPreviewDataUrl(json: string, width: number, height: number, penWidthMm = 1): string {
+ *  upscale the canvas so thin strokes remain visible. Defaults to 1mm.
+ *  strokeColor: marker colour, black by default. */
+export function jsonToPreviewDataUrl(json: string, width: number, height: number, penWidthMm = 1, strokeColor?: string): string {
+  return layersToPreviewDataUrl([{ json, color: strokeColor }], width, height, penWidthMm)
+}
+
+/** Like jsonToPreviewDataUrl, for several passes drawn over each other with different
+ *  markers. Each pass multiplies onto the ones below it, so overlapping inks darken the way
+ *  real ink does and each pass's white background leaves the others untouched. */
+export function channelsToPreviewDataUrl(
+  channels: { json: string; color: string }[],
+  width: number,
+  height: number,
+  penWidthMm = 1,
+): string {
+  return layersToPreviewDataUrl(channels, width, height, penWidthMm, 'multiply')
+}
+
+function layersToPreviewDataUrl(
+  layers: { json: string; color?: string }[],
+  width: number,
+  height: number,
+  penWidthMm: number,
+  blendMode?: string,
+): string {
   // Scale canvas up so that penWidthMm renders as at least 1.5px
   const scale = Math.min(3, Math.max(1, 1.5 / penWidthMm))
   const canvas = document.createElement('canvas')
@@ -259,11 +282,22 @@ export function jsonToPreviewDataUrl(json: string, width: number, height: number
   // Scale the view so the drawing fills the upscaled canvas
   scope.view.zoom = scale
   scope.view.center = new paper.Point(width / 2, height / 2)
-  scope.project.importJSON(json)
+  for (const { json, color } of layers) {
+    const before = scope.project.layers.length
+    scope.project.importJSON(json)
+    const imported = scope.project.layers.slice(before)
+    for (const layer of imported) {
+      // Override stroke width to match actual pen so ink coverage per area is correct
+      layer.getItems({ match: (item: any) => item.strokeColor != null })
+        .forEach((item: any) => {
+          item.strokeWidth = penWidthMm
+          // Recolour pen strokes only, not the background's transparent outline
+          if (color && item.strokeColor.alpha > 0) item.strokeColor = new scope.Color(color)
+        })
+      if (blendMode) (layer as any).blendMode = blendMode
+    }
+  }
   splitLongPaths(scope)
-  // Override stroke width to match actual pen so ink coverage per area is correct
-  scope.project.getItems({ match: (item: any) => item.strokeColor != null })
-    .forEach((item: any) => { item.strokeWidth = penWidthMm })
   ;(scope.view as unknown as { draw(): void }).draw()
   const dataUrl = canvas.toDataURL()
 

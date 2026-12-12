@@ -28,6 +28,13 @@ export type RendererParam =
   | RendererParamLeaf
   | { type: 'row'; items: RendererParamLeaf[] }
 
+export interface RendererChannel {
+  id: string
+  label: string
+  /** Preview stroke colour */
+  color: string
+}
+
 export interface ExecuteOpts {
   svgState?: SvgState
   imageState?: RasterImageState
@@ -43,6 +50,9 @@ export interface RendererDefinition {
   description?: string
   inputType: 'svg' | 'raster'
   params: RendererParam[]
+  /** Set for renderers that draw several passes with different markers. Ids match
+   *  RenderResult.channels; listed in drawing order. */
+  channels?: RendererChannel[]
   execute(opts: ExecuteOpts): Promise<RenderResult>
 }
 
@@ -99,12 +109,14 @@ export function listenForRendererResult(
 import { pathTracingRenderer } from './pathTracing'
 import { outlineTraceRenderer } from './outlineTrace'
 import { rasterZigZagRenderer } from './rasterZigZag'
+import { cmykZigZagRenderer } from './cmykZigZag'
 import { finiteCurveRenderer } from './finiteCurve'
 
 export const RENDERERS: RendererDefinition[] = [
   pathTracingRenderer,
   outlineTraceRenderer,
   rasterZigZagRenderer,
+  cmykZigZagRenderer,
   finiteCurveRenderer,
 ]
 

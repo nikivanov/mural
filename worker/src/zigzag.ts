@@ -1,10 +1,10 @@
-import { Command, RequestTypes, updateStatusFn } from './types';
+import { Command, Placement, RequestTypes, updateStatusFn } from './types';
 import { trimCommands } from './trimmer';
 import { placeCommands } from './renderer';
 import { dedupeCommands } from './deduplicator';
 import { measureDistance } from './measurer';
 import { renderCommandsToSvgJson } from './toSvgJson';
-import { createRasterField } from './rasterField';
+import { createRasterField, RasterField } from './rasterField';
 
 /**
  * Clip parametric line P(t) = (ox + t*dx, oy + t*dy) to the rectangle
@@ -38,14 +38,45 @@ function clipLine(
     return { tMin, tMax };
 }
 
-export function renderRasterZigZag(
-    request: RequestTypes.RenderRasterZigZagRequest,
-    updateStatus: updateStatusFn,
-): { commands: string[]; svgJson: string; distance: number; drawDistance: number; penLiftCount: number } {
-    const { imageData, widthMm, heightMm, homeX, homeY, lineSpacing, amplitude, brightness, contrast, blackPoint, whitePoint, gamma, angle, continuousPath, liftOnTransparent, imageLeft, imageTop, imageRight, imageBottom } = request;
+export type ZigZagOpts = {
+    widthMm: number;
+    heightMm: number;
+    homeX: number;
+    homeY: number;
+    lineSpacing: number;
+    amplitude: number;
+    /** Scan line angle in degrees */
+    angle: number;
+    continuousPath: boolean;
+    liftOnTransparent: boolean;
+    /** Lift the pen wherever darkness is below this (0..1). Undefined = never. */
+    liftBelow?: number;
+    imageLeft: number;
+    imageTop: number;
+    imageRight: number;
+    imageBottom: number;
+    /** Prefix for status messages */
+    statusPrefix?: string;
+};
 
-    updateStatus('Sampling image');
-    const field = createRasterField(imageData, widthMm, heightMm, { brightness, contrast, blackPoint, whitePoint, gamma });
+export type FinalizedCommands = {
+    commands: string[];
+    svgJson: string;
+    distance: number;
+    drawDistance: number;
+    penLiftCount: number;
+};
+
+/**
+ * Generates zig-zag scan lines over the field in drawing coordinates, starting from home.
+ * Placement, trimming and measuring are left to finalizeCommands.
+ */
+export function generateZigZagRaw(field: RasterField, opts: ZigZagOpts, updateStatus: updateStatusFn): Command[] {
+    const { widthMm, heightMm, homeX, homeY, lineSpacing, amplitude, angle, continuousPath, liftOnTransparent, liftBelow, imageLeft, imageTop, imageRight, imageBottom } = opts;
+    const statusPrefix = opts.statusPrefix ?? '';
+    const liftOnLight = liftBelow !== undefined;
+    // A lone sample would only make a dot; skip those when lifting on light areas.
+    const minSegmentPoints = liftOnLight ? 2 : 1;
 
     const angleRad = (angle * Math.PI) / 180;
     // lineDir: direction along the scan line
@@ -71,7 +102,7 @@ export function renderRasterZigZag(
     rawCommands.push({ x: homeX, y: homeY });
 
     for (let lineIdx = 0; lineIdx < numLines; lineIdx++) {
-        updateStatus(`Generating line ${lineIdx + 1} of ${numLines}`);
+        updateStatus(`${statusPrefix}Generating line ${lineIdx + 1} of ${numLines}`);
 
         const d = dMin + lineIdx * lineSpacing;
 
@@ -93,7 +124,7 @@ export function renderRasterZigZag(
             alpha: field.alphaAt(x_mm, y_mm),
         });
 
-        const alphas: number[] = [];
+        const lifts: boolean[] = []; // true where the pen must be up
 
         // AM-only: fixed 1 mm steps, triangle wave.
         const numSamples = Math.ceil(tMax - tMin) + 1;
@@ -102,7 +133,7 @@ export function renderRasterZigZag(
             const x_mm = ox + t * lineDx;
             const y_mm = oy + t * lineDy;
             const { darkness, alpha } = samplePixel(x_mm, y_mm);
-            alphas.push(alpha);
+            lifts.push((liftOnTransparent && alpha === 0) || (liftOnLight && darkness < liftBelow!));
             const sign = j % 2 === 0 ? 1 : -1;
             const rawX = x_mm + sign * darkness * amplitude * perpDx;
             const rawY = y_mm + sign * darkness * amplitude * perpDy;
@@ -124,29 +155,31 @@ export function renderRasterZigZag(
         if (bFirst > bLast) continue; // entire line outside image — skip
 
         let activePoints = points.slice(bFirst, bLast + 1);
-        let activeAlphas = alphas.slice(bFirst, bLast + 1);
+        let activeLifts = lifts.slice(bFirst, bLast + 1);
 
         // Boustrophedon: reverse every other *drawn* line to minimise pen travel.
         // Must use drawnLineCount, not lineIdx — skipped lines still increment lineIdx
         // and would corrupt the even/odd pattern (especially visible at non-zero angles).
         if (drawnLineCount % 2 !== 0) {
             activePoints.reverse();
-            activeAlphas.reverse();
+            activeLifts.reverse();
         }
         drawnLineCount++;
 
-        // Split the line into sub-segments wherever a fully transparent pixel is encountered.
+        // Split the line into sub-segments wherever the pen has to lift
+        // (fully transparent pixels, or light areas when liftBelow is set).
         const segments: { x: number; y: number }[][] = [];
-        if (liftOnTransparent) {
+        if (liftOnTransparent || liftOnLight) {
             let current: { x: number; y: number }[] = [];
             for (let i = 0; i < activePoints.length; i++) {
-                if (activeAlphas[i] === 0) {
-                    if (current.length > 0) { segments.push(current); current = []; }
+                if (activeLifts[i]) {
+                    if (current.length >= minSegmentPoints) segments.push(current);
+                    current = [];
                 } else {
                     current.push(activePoints[i]);
                 }
             }
-            if (current.length > 0) segments.push(current);
+            if (current.length >= minSegmentPoints) segments.push(current);
         } else {
             segments.push(activePoints);
         }
@@ -165,7 +198,7 @@ export function renderRasterZigZag(
                 penDown = true;
                 for (let k = 1; k < seg.length; k++) rawCommands.push({ x: seg[k].x, y: seg[k].y });
             } else {
-                // Non-continuous, gap too large, or segment after a transparent break.
+                // Non-continuous, gap too large, or segment after a lift.
                 if (penDown) { rawCommands.push('p0'); penDown = false; }
                 rawCommands.push({ x: seg[0].x, y: seg[0].y });
                 rawCommands.push('p1');
@@ -177,9 +210,18 @@ export function renderRasterZigZag(
     }
 
     rawCommands.push('p0');
+    return rawCommands;
+}
 
-
-    const placed = placeCommands(rawCommands, request.placement, widthMm, heightMm);
+/** Places raw commands in the drawing area, cleans them up, adds the header and renders the preview. */
+export function finalizeCommands(
+    rawCommands: Command[],
+    placement: Placement | undefined,
+    widthMm: number,
+    heightMm: number,
+    updateStatus: updateStatusFn,
+): FinalizedCommands {
+    const placed = placeCommands(rawCommands, placement, widthMm, heightMm);
     const trimmed = trimCommands(placed.commands);
     const deduped = dedupeCommands(trimmed);
 
@@ -201,4 +243,16 @@ export function renderRasterZigZag(
         drawDistance: +distances.drawDistance.toFixed(1),
         penLiftCount: distances.penLiftCount,
     };
+}
+
+export function renderRasterZigZag(
+    request: RequestTypes.RenderRasterZigZagRequest,
+    updateStatus: updateStatusFn,
+): FinalizedCommands {
+    const { imageData, widthMm, heightMm, brightness, contrast, blackPoint, whitePoint, gamma } = request;
+
+    updateStatus('Sampling image');
+    const field = createRasterField(imageData, widthMm, heightMm, { brightness, contrast, blackPoint, whitePoint, gamma });
+    const raw = generateZigZagRaw(field, request, updateStatus);
+    return finalizeCommands(raw, request.placement, widthMm, heightMm, updateStatus);
 }
