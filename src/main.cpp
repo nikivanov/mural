@@ -54,7 +54,7 @@ void setup()
     ShiftRegister::begin();
 #endif
     delay(10);
-    Serial.begin(9600);
+    Serial.begin(115200);
 
     if (!LittleFS.begin(true)) {
         Serial.println("An Error has occurred while mounting LittleFS");
