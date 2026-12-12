@@ -3,8 +3,16 @@ export type Phase =
   | 'SelectDrawingArea'
   | 'ExtendToHome'
   | 'PenCalibration'
-  | 'SvgSelect'
-  | 'BeginDrawing'
+  | 'Workspace'
+  | 'Drawing'
+
+/** A rectangle in mm */
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 /** A drawing area: a sub-rectangle of the safe area, positioned relative to its top-left corner (mm). */
 export interface DrawingArea {
@@ -37,6 +45,20 @@ export interface BackendState {
   homeY?: number
   moving?: boolean
   startedHoming?: boolean
+  /** The bot knows where it is: the belts were retracted and it moved to its home position */
+  homed?: boolean
+  /** The pen has been calibrated since the last restart */
+  penReady?: boolean
+  penDistance?: number
+  /** A drawing or marking job is running */
+  busy?: boolean
+  job?: 'draw' | 'mark' | 'none'
+  /** Drawing progress, 0-100 */
+  progress?: number
+  /** Commands have been uploaded since the last restart */
+  hasCommands?: boolean
+  /** The rectangle whose corners were marked last, in safe-area coordinates (mm) */
+  markedRect?: Rect
   freeKb?: number
 }
 
@@ -44,13 +66,30 @@ export interface BackendState {
 export type UiPhase =
   | 'loading'
   | Phase
+  /** Area list opened from the workspace */
+  | 'ChooseArea'
   | 'EditDrawingArea'
   | 'InputSelect'
+  | 'SvgSelect'
   | 'RasterSelect'
   | 'ChooseRenderer'
   | 'DrawingPreview'
   | 'UploadProgress'
-  | 'DrawingBegan'
+  | 'ReadyToDraw'
+
+/** Something the user asked the bot to do that has to wait for setup to finish */
+export type BotAction = 'markArea' | 'markDrawing' | 'draw'
+
+/** A rendered drawing the user accepted, in drawing-area coordinates (mm) */
+export interface AcceptedDrawing {
+  commands: string
+  /** Preview image covering width × height mm from the area's top-left corner */
+  previewUrl: string
+  width: number
+  height: number
+  /** Extent of the pen-down strokes; null if nothing is drawn */
+  bounds: Rect | null
+}
 
 export type InfillDensity = 0 | 1 | 2 | 3 | 4
 

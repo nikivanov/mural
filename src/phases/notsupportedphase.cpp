@@ -43,6 +43,18 @@ void NotSupportedPhase::estepsCalibration(AsyncWebServerRequest *request) {
     handleNotSupported(request);
 }
 
+void NotSupportedPhase::beginSetup(AsyncWebServerRequest *request) {
+    handleNotSupported(request);
+}
+
+void NotSupportedPhase::cancelSetup(AsyncWebServerRequest *request) {
+    handleNotSupported(request);
+}
+
+void NotSupportedPhase::markCorners(AsyncWebServerRequest *request) {
+    handleNotSupported(request);
+}
+
 const char* NotSupportedPhase::getName() {
     throw std::invalid_argument("should be overridden");
 }

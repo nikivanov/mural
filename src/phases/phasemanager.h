@@ -13,18 +13,28 @@ class PhaseManager {
     Phase* selectDrawingAreaPhase;
     Phase* extendToHomePhase;
     Phase* penCalibrationPhase;
-    Phase* svgSelectPhase;
-    Phase* beginDrawingPhase;
+    Phase* workspacePhase;
+    Phase* drawingPhase;
     Movement* movement;
+    Pen* pen;
+    Runner* runner;
     Display* display;
     int cachedFreeKb;
+    bool hasCommands;
+    // The rectangle whose corners were marked last, in safe-area coordinates [mm].
+    bool hasMarkedRect = false;
+    double markedX, markedY, markedWidth, markedHeight;
     public:
-    enum PhaseNames {RetractBelts, SelectDrawingArea, ExtendToHome, PenCalibration, SvgSelect, BeginDrawing};
+    enum PhaseNames {RetractBelts, SelectDrawingArea, ExtendToHome, PenCalibration, Workspace, Drawing};
     PhaseManager(Movement* movement, Pen* pen, Runner* runner, AsyncWebServer* server, Display* display);
     Phase* getCurrentPhase();
     void setPhase(PhaseNames name);
     void respondWithState(AsyncWebServerRequest *request);
     void updateFreeKb();
     void reset();
+    bool getHasCommands();
+    void setHasCommands(bool value);
+    void setMarkedRect(double x, double y, double width, double height);
+    void clearMarkedRect();
 };
 #endif

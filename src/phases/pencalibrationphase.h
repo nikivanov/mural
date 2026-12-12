@@ -17,6 +17,7 @@ class PenCalibrationPhase : public NotSupportedPhase {
     void handleCommand(AsyncWebServerRequest *request);
     void setServo(AsyncWebServerRequest *request);
     void setPenDistance(AsyncWebServerRequest *request);
+    void cancelSetup(AsyncWebServerRequest *request);
     const char* getName();
 };
 #endif

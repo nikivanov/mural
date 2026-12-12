@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import type { BackendState } from '../types'
+import type { AcceptedDrawing, BackendState } from '../types'
+import { getDrawnBounds } from '../bounds'
 import type { SvgState } from '../svgControl'
 import type { RasterImageState } from '../rasterControl'
 import { jsonToPreviewDataUrl, getRenderedHeight } from '../svgControl'
@@ -18,7 +19,7 @@ interface Props {
   svgState?: SvgState
   imageState?: RasterImageState
   renderer: RendererDefinition
-  onAccept: (commands: string) => void
+  onAccept: (drawing: AcceptedDrawing) => void
   onBack: () => void
 }
 
@@ -162,8 +163,14 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   }
 
   function handleAccept() {
-    if (!commandsText) return
-    onAccept(commandsText)
+    if (!commandsText || !result || !previewUrl) return
+    onAccept({
+      commands: commandsText,
+      previewUrl,
+      width: previewWidth,
+      height: previewHeight,
+      bounds: getDrawnBounds(result.commands),
+    })
   }
 
   function handleReset() {
@@ -325,8 +332,8 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
         )
       })()}
 
-      <Button onClick={handleAccept} disabled={!commandsText || isRendering}>
-        Accept
+      <Button onClick={handleAccept} disabled={!commandsText || !previewUrl || isRendering}>
+        Use this drawing
       </Button>
       <Button variant="secondary" onClick={onBack}>
         Back

@@ -28,6 +28,8 @@ export interface SvgState {
   baseHeight: number
   /** Current affine transform */
   transform: AffineTransform
+  /** The SVG as loaded, to fit it to a different drawing area later */
+  sourceText: string
 }
 
 // ---------------------------------------------------------------------------
@@ -74,7 +76,12 @@ export function parseSvg(svgString: string, area: DrawingArea): SvgState {
   while (svgEl.firstChild) group.appendChild(svgEl.firstChild)
   svgEl.appendChild(group)
 
-  return { originalDoc: doc, width, baseHeight, transform: DEFAULT_TRANSFORM }
+  return { originalDoc: doc, width, baseHeight, transform: DEFAULT_TRANSFORM, sourceText: svgString }
+}
+
+/** Fits the SVG to a different drawing area, keeping where the user moved and zoomed it. */
+export function refitSvg(state: SvgState, area: DrawingArea): SvgState {
+  return { ...parseSvg(state.sourceText, area), transform: state.transform }
 }
 
 // ---------------------------------------------------------------------------

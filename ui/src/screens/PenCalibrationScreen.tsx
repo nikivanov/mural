@@ -4,9 +4,13 @@ import type { BackendState } from '../types'
 import { Card } from '../components/Card'
 import { Button } from '../components/Button'
 import { Slider } from '../components/Slider'
+import { SetupSteps } from '../components/SetupSteps'
 
 interface Props {
+  /** Only the pen is being recalibrated, the bot was already homed */
+  penOnly?: boolean
   onDone: (state: BackendState) => void
+  onCancelled: (state: BackendState) => void
 }
 
 // UI slider value (0–70) maps to servo angle as: servo = 70 - sliderValue
@@ -18,7 +22,7 @@ function toServoAngle(sliderVal: number) {
   return Math.max(0, Math.min(70, 70 - sliderVal))
 }
 
-export function PenCalibrationScreen({ onDone }: Props) {
+export function PenCalibrationScreen({ penOnly = false, onDone, onCancelled }: Props) {
   const [sliderVal, setSliderVal] = useState(0)
   const [busy, setBusy] = useState(false)
   const [moving, setMoving] = useState(false)
@@ -68,6 +72,7 @@ export function PenCalibrationScreen({ onDone }: Props) {
       title="Pen Calibration"
       subtitle="Insert the pen so it's close to, but not touching the wall and secure it with a bolt. Then, adjust the pen position so the pen is touching the wall."
     >
+      <SetupSteps step={2} penOnly={penOnly} canCancel={!busy && !moving} onCancelled={onCancelled} />
       <Slider
         label="Pen position"
         min={0}

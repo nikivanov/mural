@@ -9,6 +9,7 @@ using namespace std;
 
 Runner::Runner(Movement *movement, Pen *pen, Display *display) {
     stopped = true;
+    currentTask = NULL;
     this->movement = movement;
     this->pen = pen;
     this->display = display;
@@ -26,6 +27,7 @@ void Runner::initTaskProvider() {
         totalDistance = line.substring(1, line.length() - 1).toDouble();
     } else {
         Serial.println("Bad file - no distance");
+        openedFile.close();
         throw std::invalid_argument("bad file");
     }
 
@@ -38,6 +40,7 @@ void Runner::initTaskProvider() {
         }
     } else {
         Serial.println("Bad file - no height");
+        openedFile.close();
         throw std::invalid_argument("bad file");
     }
 
@@ -45,60 +48,123 @@ void Runner::initTaskProvider() {
 
     distanceSoFar = 0;
     progress = -1; // so 0% appears right away
+    loggedClamp = false;
     startPosition = movement->getCoordinates();
 
+    queue.clear();
+    queueIx = 0;
     auto homeCoordinates = movement->getHomeCoordinates();
-    finishingSequence[0] = new InterpolatingMovementTask(movement, homeCoordinates, speed);
+    queue.push_back(new InterpolatingMovementTask(movement, homeCoordinates, speed));
 }
 
 void Runner::start(int speed) {
+    if (!stopped) {
+        throw std::invalid_argument("busy");
+    }
     this->speed = speed;
     initTaskProvider();
+    job = Drawing;
     currentTask = getNextTask();
     currentTask->startRunning();
     stopped = false;
 }
 
-Task *Runner::getNextTask()
-{
-    if (openedFile.available())
+void Runner::queueMove(double safeX, double safeY) {
+    queue.push_back(new InterpolatingMovementTask(movement, Movement::Point(safeX, safeY), speed));
+}
+
+void Runner::startMarks(MarkRect rect, double armLength) {
+    if (!stopped) {
+        throw std::invalid_argument("busy");
+    }
+    speed = printSpeedSteps;
+
+    const DrawingArea area = movement->getDrawingArea();
+    const double left = area.x + rect.x;
+    const double top = area.y + rect.y;
+    const double right = left + rect.width;
+    const double bottom = top + rect.height;
+    // Arms never cross the middle of the rectangle, so small rectangles still get distinct marks
+    const double armX = min(armLength, rect.width / 2);
+    const double armY = min(armLength, rect.height / 2);
+
+    queue.clear();
+    queueIx = 0;
+    // Each corner: travel to the end of the vertical arm, lower the pen, draw through the corner
+    // to the end of the horizontal arm, lift. Clockwise from the top left keeps travel short.
+    const double corners[4][2] = {{left, top}, {right, top}, {right, bottom}, {left, bottom}};
+    queue.push_back(new PenTask(true, pen));
+    for (auto &corner : corners) {
+        const double cx = corner[0];
+        const double cy = corner[1];
+        const double towardsMiddleX = cx == left ? armX : -armX;
+        const double towardsMiddleY = cy == top ? armY : -armY;
+        queueMove(cx, cy + towardsMiddleY);
+        queue.push_back(new PenTask(false, pen));
+        queueMove(cx, cy);
+        queueMove(cx + towardsMiddleX, cy);
+        queue.push_back(new PenTask(true, pen));
+    }
+    auto home = movement->getHomeCoordinates();
+    queueMove(home.x, home.y);
+
+    Serial.printf("Marking corners of %.1f, %.1f, %.1f x %.1f (safe-area coordinates), arm %.1f\n",
+                  left, top, rect.width, rect.height, armLength);
+
+    totalDistance = 0;  // no progress reporting for marks
+    progress = -1;
+    job = Marking;
+    currentTask = getNextTask();
+    currentTask->startRunning();
+    stopped = false;
+}
+
+Task *Runner::getNextFileTask() {
+    auto line = openedFile.readStringUntil('\n');
+    if (line.charAt(0) == 'p')
     {
-        auto line = openedFile.readStringUntil('\n');
-        if (line.charAt(0) == 'p')
+        if (line.charAt(1) == '1')
         {
-            if (line.charAt(1) == '1')
-            {
-                //Serial.println("Pen down");
-                return new PenTask(false, pen);
-            }
-            else
-            {
-                //Serial.println("Pen up");
-                return new PenTask(true, pen);
-            }
+            return new PenTask(false, pen);
         }
         else
         {
-            auto x = line.substring(0, line.indexOf(" ")).toDouble();
-            auto y = line.substring(line.indexOf(" ") + 1).toDouble();
-            targetPosition = toSafeCoordinates(x, y);
-            return new InterpolatingMovementTask(movement, targetPosition, speed);
+            return new PenTask(true, pen);
         }
     }
     else
     {
-        if (sequenceIx < (end(finishingSequence) - begin(finishingSequence))) {
-            auto currentIx = sequenceIx;
-            sequenceIx = sequenceIx + 1;
-            return finishingSequence[currentIx];
-        } else {
-            // DistanceState::storeDistance(movement->getTopDistance());
-            delay(200);
-            ESP.restart();
-            // unreachable
-            return NULL;
-        }
+        auto x = line.substring(0, line.indexOf(" ")).toDouble();
+        auto y = line.substring(line.indexOf(" ") + 1).toDouble();
+        targetPosition = toSafeCoordinates(x, y);
+        return new InterpolatingMovementTask(movement, targetPosition, speed);
     }
+}
+
+Task *Runner::getNextTask()
+{
+    if (job == Drawing && openedFile && openedFile.available())
+    {
+        return getNextFileTask();
+    }
+
+    if (queueIx < queue.size()) {
+        return queue[queueIx++];
+    }
+
+    return NULL;
+}
+
+void Runner::finish() {
+    if (openedFile) {
+        openedFile.close();
+    }
+    // Every queued task has been handed out and deleted by run()
+    queue.clear();
+    queueIx = 0;
+    stopped = true;
+    Serial.println(job == Drawing ? "Drawing finished" : "Marking finished");
+    job = None;
 }
 
 // Commands are in drawing-area coordinates. Keep them inside the drawing area, then
@@ -124,7 +190,7 @@ void Runner::run()
 
     if (currentTask->isDone())
     {
-        if (currentTask->name() == InterpolatingMovementTask::NAME) {
+        if (job == Drawing && totalDistance > 0 && currentTask->name() == InterpolatingMovementTask::NAME) {
             auto distanceCovered = Movement::distanceBetweenPoints(startPosition, targetPosition);
             distanceSoFar += distanceCovered;
             startPosition = targetPosition;
@@ -146,20 +212,31 @@ void Runner::run()
         }
         else
         {
-            stopped = true;
+            finish();
         }
     }
 }
 
+bool Runner::isRunning() {
+    return !stopped;
+}
+
+Runner::JobType Runner::getJob() {
+    return job;
+}
+
+int Runner::getProgress() {
+    return progress < 0 ? 0 : progress;
+}
+
 void Runner::dryRun() {
     initTaskProvider();
+    job = Drawing;
     auto task = getNextTask();
-    auto index = 1;
     while (task != NULL) {
-        //Serial.println(String(index));
-        index = index + 1;
         delete task;
         task = getNextTask();
     }
+    finish();
     Serial.println("All done");
 }

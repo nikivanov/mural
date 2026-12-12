@@ -23,8 +23,8 @@ export function SvgUploadScreen({ state, initialState, onPreview, onBack }: Prop
   const [txText, setTxText] = useState(initialState ? transformText(initialState.transform) : '')
   const fileRef = useRef<HTMLInputElement>(null)
 
-  function applyTransform(doc: SvgState['originalDoc'], width: number, baseHeight: number, t: AffineTransform) {
-    const newState: SvgState = { originalDoc: doc, width, baseHeight, transform: t }
+  function applyTransform(base: SvgState, t: AffineTransform) {
+    const newState: SvgState = { ...base, transform: t }
     const { dataUrl } = getPreviewDataUrl(newState)
     setSvgState(newState)
     setPreviewUrl(dataUrl)
@@ -53,13 +53,13 @@ export function SvgUploadScreen({ state, initialState, onPreview, onBack }: Prop
   function handleNudge(dir: Parameters<typeof nudge>[0]) {
     if (!svgState) return
     const t = nudge(dir, svgState.transform)
-    applyTransform(svgState.originalDoc, svgState.width, svgState.baseHeight, t)
+    applyTransform(svgState, t)
   }
 
   function handleZoom(dir: Parameters<typeof zoom>[0]) {
     if (!svgState) return
     const t = zoom(dir, svgState.transform)
-    applyTransform(svgState.originalDoc, svgState.width, svgState.baseHeight, t)
+    applyTransform(svgState, t)
   }
 
   return (

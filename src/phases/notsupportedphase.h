@@ -16,6 +16,9 @@ class NotSupportedPhase : public Phase {
     void run(AsyncWebServerRequest *request);
     void doneWithPhase(AsyncWebServerRequest *request);
     void estepsCalibration(AsyncWebServerRequest *request);
+    void beginSetup(AsyncWebServerRequest *request);
+    void cancelSetup(AsyncWebServerRequest *request);
+    void markCorners(AsyncWebServerRequest *request);
     const char* getName();
     void loopPhase();
 };

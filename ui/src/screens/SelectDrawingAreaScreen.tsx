@@ -11,9 +11,13 @@ interface Props {
   onDone: (state: BackendState) => void
   onCreate: () => void
   onEdit: (area: DrawingArea) => void
+  /** Asked before an area is used; return false to keep the current one */
+  beforeUse?: (area: DrawingArea) => Promise<boolean>
+  /** Shown when opened from the workspace: leaves without changing the area */
+  onBack?: () => void
 }
 
-export function SelectDrawingAreaScreen({ onDone, onCreate, onEdit }: Props) {
+export function SelectDrawingAreaScreen({ onDone, onCreate, onEdit, beforeUse, onBack }: Props) {
   const [areas, setAreas] = useState<DrawingArea[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -29,6 +33,7 @@ export function SelectDrawingAreaScreen({ onDone, onCreate, onEdit }: Props) {
   }, [])
 
   async function handleUse(area: DrawingArea) {
+    if (beforeUse && !(await beforeUse(area))) return
     setBusy(true)
     try {
       onDone(await setDrawingArea(area))
@@ -56,13 +61,16 @@ export function SelectDrawingAreaScreen({ onDone, onCreate, onEdit }: Props) {
 
   return (
     <>
-      <button
-        onClick={() => setToolsOpen(true)}
-        className="fixed top-4 right-4 text-gray-400 hover:text-gray-200 transition-colors text-2xl leading-none z-10"
-        aria-label="Open tools"
-      >
-        ⚙
-      </button>
+      {/* The tools jog the motors, which is only allowed before the bot is homed */}
+      {!onBack && (
+        <button
+          onClick={() => setToolsOpen(true)}
+          className="fixed top-4 right-4 text-gray-400 hover:text-gray-200 transition-colors text-2xl leading-none z-10"
+          aria-label="Open tools"
+        >
+          ⚙
+        </button>
+      )}
 
       <Card title="Drawing Area" subtitle="Choose where on the wall Mural is allowed to draw">
         {areas === null ? (
@@ -117,6 +125,11 @@ export function SelectDrawingAreaScreen({ onDone, onCreate, onEdit }: Props) {
         <Button onClick={onCreate} disabled={busy}>
           Create new drawing area
         </Button>
+        {onBack && (
+          <Button variant="secondary" onClick={onBack} disabled={busy}>
+            Back
+          </Button>
+        )}
       </Card>
 
       <ToolsModal isOpen={toolsOpen} onClose={() => setToolsOpen(false)} />

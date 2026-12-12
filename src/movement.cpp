@@ -402,8 +402,6 @@ Movement::Lengths Movement::getBeltLengths(const double x, const double y) {
 
 float Movement::beginLinearTravel(double x, double y, int speed)
 {
-    X = x;
-    Y = y;
     if (topDistance == -1 || !homed) {
         Serial.println("Not ready");
         throw std::invalid_argument("not ready");
@@ -420,6 +418,10 @@ float Movement::beginLinearTravel(double x, double y, int speed)
         Serial.println("Invalid y");
         throw std::invalid_argument("Invalid y");
     }
+
+    // Only record the target once it has been validated, so a rejected move leaves the position intact
+    X = x;
+    Y = y;
 
     auto lengths = getBeltLengths(x, y);
     auto leftLegSteps = lengths.left;
@@ -494,6 +496,15 @@ bool Movement::isMoving() {
 
 bool Movement::hasStartedHoming() {
     return startedHoming;
+}
+
+bool Movement::isHomed() {
+    return homed;
+}
+
+void Movement::unhome() {
+    homed = false;
+    startedHoming = false;
 }
 
 int Movement::getTopDistance() {

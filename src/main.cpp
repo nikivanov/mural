@@ -176,6 +176,15 @@ void setup()
     server.on("/run", HTTP_POST, [](AsyncWebServerRequest *request)
               { phaseManager->getCurrentPhase()->run(request); });
 
+    server.on("/beginSetup", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->beginSetup(request); });
+
+    server.on("/cancelSetup", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->cancelSetup(request); });
+
+    server.on("/markCorners", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->markCorners(request); });
+
     server.on("/getState", HTTP_GET, [](AsyncWebServerRequest *request)
               { handleGetState(request); });
 

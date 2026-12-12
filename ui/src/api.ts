@@ -1,4 +1,4 @@
-import type { BackendState, DrawingArea } from './types'
+import type { BackendState, DrawingArea, Rect } from './types'
 import { getSafeArea } from './drawingArea'
 
 // ---------------------------------------------------------------------------
@@ -19,9 +19,65 @@ export function enableMockMode(state: BackendState) {
 
 export function isMockMode() { return _mockMode }
 
+function mockDelay<T>(value: T, ms = 150): Promise<T> {
+  return new Promise((resolve) => setTimeout(() => resolve(value), ms))
+}
+
+/** Runs a fake drawing / marking job, then returns to the workspace like the firmware does */
+function startMockJob(job: 'draw' | 'mark') {
+  _mockState = { ..._mockState, phase: 'Drawing', busy: true, job, progress: 0 }
+  const iv = setInterval(() => {
+    const progress = Math.min(100, (_mockState.progress ?? 0) + (job === 'draw' ? 10 : 50))
+    _mockState = { ..._mockState, progress }
+    if (progress >= 100) {
+      clearInterval(iv)
+      _mockState = { ..._mockState, phase: 'Workspace', busy: false, job: 'none', progress: 0 }
+    }
+  }, 1000)
+}
+
+/** Mirrors the firmware's phase transitions closely enough to click through the UI in dev */
+function mockPost(url: string, body: Record<string, unknown>): Promise<unknown> {
+  const s = _mockState
+  switch (url) {
+    case '/doneWithPhase':
+      if (s.phase === 'RetractBelts') _mockState = { ...s, phase: 'ExtendToHome' }
+      return mockDelay(_mockState)
+    case '/extendToHome':
+      _mockState = { ...s, startedHoming: true, moving: true }
+      setTimeout(() => { _mockState = { ..._mockState, phase: 'PenCalibration', homed: true, moving: false } }, 1500)
+      return mockDelay(1)
+    case '/setPenDistance':
+      _mockState = { ...s, phase: 'Workspace', penReady: true, penDistance: Number(body.angle) }
+      return mockDelay(_mockState)
+    case '/beginSetup':
+      _mockState = body.penOnly === 'true'
+        ? { ...s, phase: 'PenCalibration' }
+        : { ...s, phase: 'RetractBelts', homed: false, startedHoming: false }
+      return mockDelay(_mockState)
+    case '/cancelSetup':
+      _mockState = { ...s, phase: 'Workspace' }
+      return mockDelay(_mockState)
+    case '/markCorners': {
+      const rect = { x: Number(body.x) + (s.areaX ?? 0), y: Number(body.y) + (s.areaY ?? 0), width: Number(body.width), height: Number(body.height) }
+      _mockState = { ...s, markedRect: rect }
+      startMockJob('mark')
+      return mockDelay(_mockState)
+    }
+    case '/run':
+      startMockJob('draw')
+      return mockDelay(_mockState)
+    case '/command':
+      return mockDelay(body.command === 'raise' || body.command === 'lower' ? 1 : 'OK')
+    default:
+      return mockDelay('OK')
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 async function post<T = BackendState>(url: string, body: Record<string, unknown> = {}): Promise<T> {
+  if (_mockMode) return mockPost(url, body) as Promise<T>
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -47,7 +103,7 @@ async function get<T = BackendState>(url: string): Promise<T> {
   }
 }
 
-export const getState = (): Promise<BackendState> => get('/getState')
+export const getState = (): Promise<BackendState> => (_mockMode ? mockDelay(_mockState) : get('/getState'))
 
 export const doneWithPhase = (): Promise<BackendState> => post('/doneWithPhase')
 
@@ -105,9 +161,11 @@ export async function setDrawingArea(area: DrawingArea, name?: string, previousN
   if (_mockMode) {
     if (name) mockSave(area, name, previousName)
     const safe = getSafeArea(area.topDistance, _mockState.safeXFraction, _mockState.safeYFraction)
+    const distanceChanged = area.topDistance !== _mockState.topDistance
     _mockState = {
       ..._mockState,
-      phase: 'SvgSelect',
+      phase: 'Workspace',
+      ...(distanceChanged ? { homed: false, startedHoming: false, markedRect: undefined } : {}),
       topDistance: area.topDistance,
       safeWidth: safe.width,
       areaX: area.x,
@@ -139,7 +197,26 @@ export const estepsCalibration = (distanceMm: number): Promise<void> =>
 export const postMotorCommand = (command: string): Promise<void> =>
   post<void>('/command', { command })
 
-export const run = (speed: number): Promise<void> => post<void>('/run', { speed: String(speed) })
+/** Starts drawing the uploaded commands. Needs the bot homed and the pen calibrated. */
+export const run = (speed: number): Promise<BackendState> => post('/run', { speed: String(speed) })
+
+/** Starts the setup sub-flow from the workspace: retract, home and calibrate the pen, or
+ *  only calibrate the pen of a homed bot. */
+export const beginSetup = (penOnly: boolean): Promise<BackendState> =>
+  post('/beginSetup', { penOnly: String(penOnly) })
+
+/** Leaves the setup sub-flow and returns to the workspace */
+export const cancelSetup = (): Promise<BackendState> => post('/cancelSetup')
+
+/** Draws L-shaped marks at the corners of rect (drawing-area mm), armMm long */
+export const markCorners = (rect: Rect, armMm: number): Promise<BackendState> =>
+  post('/markCorners', {
+    x: String(rect.x),
+    y: String(rect.y),
+    width: String(rect.width),
+    height: String(rect.height),
+    arm: String(armMm),
+  })
 
 const UPLOAD_CHUNK_SIZE = 32 * 1024
 const UPLOAD_MAX_RETRIES = 3
@@ -151,7 +228,7 @@ function delay(ms: number): Promise<void> {
 
 // Uploads one chunk as its own request, identified by its byte offset in
 // the overall file so the server can apply a retry idempotently (see
-// SvgSelectPhase::handleUpload).
+// WorkspacePhase::handleUpload).
 function sendChunk(chunk: Blob, offset: number, totalBytes: number, final: boolean): Promise<BackendState> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
@@ -208,7 +285,7 @@ export async function uploadCommands(
       const iv = setInterval(() => {
         pct = Math.min(100, pct + 20)
         onUploadProgress(pct)
-        if (pct === 100) { clearInterval(iv); resolve(_mockState) }
+        if (pct === 100) { clearInterval(iv); _mockState = { ..._mockState, hasCommands: true }; resolve(_mockState) }
       }, 80)
     })
   }

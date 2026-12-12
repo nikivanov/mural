@@ -46,6 +46,11 @@ export async function parseRasterImage(file: File, area: DrawingArea): Promise<R
   }
 }
 
+/** Fits the image to a different drawing area, keeping where the user moved and zoomed it. */
+export async function refitRaster(state: RasterImageState, area: DrawingArea): Promise<RasterImageState> {
+  return { ...(await parseRasterImage(state.file, area)), transform: state.transform }
+}
+
 /** Where the untransformed image sits on the canvas, as fractions of the canvas width:
  *  it's narrower than the canvas when it was scaled down to fit the max height. */
 export function getRasterImageLayout(state: RasterImageState): { widthFraction: number; left: number } {

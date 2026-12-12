@@ -1,11 +1,13 @@
 import { Card } from '../components/Card'
+import { Button } from '../components/Button'
 
 interface Props {
   onSelectSvg: () => void
   onSelectRaster: () => void
+  onBack: () => void
 }
 
-export function InputSelectScreen({ onSelectSvg, onSelectRaster }: Props) {
+export function InputSelectScreen({ onSelectSvg, onSelectRaster, onBack }: Props) {
   return (
     <Card title="What are you drawing?">
       <div className="space-y-3">
@@ -24,6 +26,9 @@ export function InputSelectScreen({ onSelectSvg, onSelectRaster }: Props) {
           <p className="text-sm text-gray-400 mt-1">Photos, grayscale images (PNG / JPG)</p>
         </button>
       </div>
+      <Button variant="secondary" onClick={onBack}>
+        Back
+      </Button>
     </Card>
   )
 }

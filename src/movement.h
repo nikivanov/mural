@@ -128,6 +128,10 @@ public:
 
     bool isMoving();
     bool hasStartedHoming();
+    bool isHomed();
+    // Forgets the home position, e.g. before the belts are retracted again or after the
+    // hanger distance changes. Moves are refused until the bot is homed again.
+    void unhome();
     double getWidth();
     Point getCoordinates();
     // Sets the hanger distance and the drawing area within the resulting safe area.

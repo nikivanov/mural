@@ -17,6 +17,8 @@ interface Props {
   onSaved: () => void
   /** Leaves without saving */
   onBack: () => void
+  /** Asked before the area is used; return false to keep the current one */
+  beforeUse?: (area: DrawingArea) => Promise<boolean>
 }
 
 const inputClass =
@@ -46,7 +48,7 @@ function widthFor(mode: WidthMode, safeWidth: number, x: number, typed: number):
 const toText = (v: number) => String(Math.round(v * 10) / 10)
 const parse = (s: string) => (s.trim() === '' ? NaN : Number(s))
 
-export function EditDrawingAreaScreen({ initialArea, onDone, onSaved, onBack }: Props) {
+export function EditDrawingAreaScreen({ initialArea, onDone, onSaved, onBack, beforeUse }: Props) {
   const [name, setName] = useState(initialArea?.name ?? '')
   const [topDistance, setTopDistance] = useState(initialArea ? toText(initialArea.topDistance) : '')
   const [x, setX] = useState(initialArea ? toText(initialArea.x) : '0')
@@ -81,6 +83,7 @@ export function EditDrawingAreaScreen({ initialArea, onDone, onSaved, onBack }: 
 
   async function handleUse() {
     if (error) return
+    if (beforeUse && !(await beforeUse(area))) return
     setBusy(true)
     try {
       onDone(await setDrawingArea(area, trimmedName || undefined, initialArea?.name))

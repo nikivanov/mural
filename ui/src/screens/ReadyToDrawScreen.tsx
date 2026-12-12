@@ -1,16 +1,17 @@
 import { useState, useEffect } from 'react'
-import { run, doneWithPhase } from '../api'
+import { run } from '../api'
 import type { BackendState } from '../types'
+import { showAlert } from '../components/AlertModal'
 import { Card } from '../components/Card'
 import { Button } from '../components/Button'
 import { Slider } from '../components/Slider'
 
 interface Props {
-  onBegin: () => void
-  onReset: (state: BackendState) => void
+  onStarted: (state: BackendState) => void
+  onBack: () => void
 }
 
-export function BeginDrawingScreen({ onBegin, onReset }: Props) {
+export function ReadyToDrawScreen({ onStarted, onBack }: Props) {
   const [busy, setBusy] = useState(false)
   const [speed, setSpeed] = useState<number>(() =>
     parseInt(localStorage.getItem('muralSpeed') ?? '650', 10)
@@ -22,20 +23,18 @@ export function BeginDrawingScreen({ onBegin, onReset }: Props) {
 
   async function handleBegin() {
     setBusy(true)
-    await run(speed)
-    onBegin()
-  }
-
-  async function handleReset() {
-    setBusy(true)
-    await doneWithPhase()
-    location.reload()
+    try {
+      onStarted(await run(speed))
+    } catch (err) {
+      setBusy(false)
+      await showAlert(`Failed to start drawing: ${err instanceof Error ? err.message : err}`)
+    }
   }
 
   return (
     <Card
-      title="Mural is Ready"
-      subtitle="The drawing commands have been uploaded and verified."
+      title="Ready to Draw"
+      subtitle="The drawing has been uploaded and verified. Make sure the pen is in place."
     >
       <Slider label="Speed (steps/s)" min={300} max={2000} step={50} value={speed} onChange={setSpeed} />
       <p style={{ color: 'yellow', margin: '4px 0 8px', fontSize: '0.85em' }}>
@@ -44,8 +43,8 @@ export function BeginDrawingScreen({ onBegin, onReset }: Props) {
       <Button onClick={handleBegin} disabled={busy}>
         {busy ? 'Starting…' : 'Begin Drawing'}
       </Button>
-      <Button variant="secondary" onClick={handleReset} disabled={busy}>
-        Reset
+      <Button variant="secondary" onClick={onBack} disabled={busy}>
+        Back
       </Button>
     </Card>
   )

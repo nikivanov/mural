@@ -15,6 +15,11 @@ RUN sudo apt-get update \
       librsvg2-dev \
       libpixman-1-dev
 
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git-lfs \
+ && git lfs install --system \
+ && rm -rf /var/lib/apt/lists/*
+
 ## Set up udev rules for PlatformIO
 RUN curl -fsSL https://raw.githubusercontent.com/platformio/platformio-core/develop/platformio/assets/system/99-platformio-udev.rules | sudo tee /etc/udev/rules.d/99-platformio-udev.rules
 RUN service udev restart 
