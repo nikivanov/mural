@@ -40,11 +40,15 @@ export function useWorkerRenderer() {
           imageState: inputState.imageState,
           params,
           backendState,
-          onStatus: (status) => setState((s) => ({ ...s, status })),
+          // Ignore a render that a newer one has replaced
+          onStatus: (status) => {
+            if (workerRef.current === worker) setState((s) => ({ ...s, status }))
+          },
           worker,
         })
-        setState({ isRendering: false, status: 'Done', result })
+        if (workerRef.current === worker) setState({ isRendering: false, status: 'Done', result })
       } catch (err) {
+        if (workerRef.current !== worker) return
         console.error('Render failed:', err)
         setState({ isRendering: false, status: 'Error', result: null })
       }
@@ -54,7 +58,10 @@ export function useWorkerRenderer() {
 
   // Terminate worker on unmount
   useEffect(() => {
-    return () => workerRef.current?.terminate()
+    return () => {
+      workerRef.current?.terminate()
+      workerRef.current = null
+    }
   }, [])
 
   return { render, ...state }

@@ -65,12 +65,12 @@ void setup()
     display->showStarting();
     Serial.println("Initialized display");
 
-    initSdCardOrHalt(display);
-    Serial.println("Initialized SD card");
-
     // initialize movement right away or the motors can start creeping due to floating output
     movement = new Movement(display);
     Serial.println("Initialized steppers");
+
+    initSdCardOrHalt(display);
+    Serial.println("Initialized SD card");
 
     // Consume the flag so any later restart goes back to the normal WiFi flow
     bool hotspotMode = hotspotBootFlag == HOTSPOT_BOOT_MAGIC;

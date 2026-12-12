@@ -133,6 +133,8 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   // What the status row describes: one channel, or for "All" every channel's totals
   const stats = channelResult ?? result
   const mustPickChannel = !!channels && !selectedChannel
+  // A channel can come out empty, e.g. no yellow anywhere in the image
+  const emptyChannel = !!channelResult && channelResult.drawDistance === 0
 
   // The worker returns the drawing placed in the drawing area: full area width,
   // and no taller than the area's max height.
@@ -210,7 +212,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   function handleAccept() {
     if (!commandsText || !result || !previewUrl) return
     if (channels) {
-      if (!channelResult || !selectedChannel) return
+      if (!channelResult || !selectedChannel || emptyChannel) return
       onAccept({
         commands: commandsText,
         previewUrl,
@@ -328,6 +330,8 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
       <p className="text-center text-xs 2xl:text-sm text-gray-400 min-h-[1rem]">
         {isRendering
           ? (status || 'Rendering…')
+          : emptyChannel
+          ? 'No strokes for this ink at these settings.'
           : stats
           ? <>
               {channels && <>{selectedChannel ? selectedChannel.label : 'All channels'} — </>}
@@ -424,7 +428,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
         </p>
       )}
 
-      <Button onClick={handleAccept} disabled={mustPickChannel || !commandsText || !previewUrl || isRendering}>
+      <Button onClick={handleAccept} disabled={mustPickChannel || emptyChannel || !commandsText || !previewUrl || isRendering}>
         {selectedChannel ? `Use ${selectedChannel.label} channel` : 'Use this drawing'}
       </Button>
       <Button variant="secondary" onClick={onBack}>

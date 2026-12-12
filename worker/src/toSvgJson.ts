@@ -6,8 +6,16 @@ export function renderCommandsToSvgJson(commands: string[], width: number, heigh
     const size = new paper.Size(width, height);
     paper.setup(size);
 
-    const layer = paper.project.activeLayer;
+    const project = paper.project;
+    try {
+        drawCommands(commands, width, height, project.activeLayer);
+        return project.exportJSON({ asString: true });
+    } finally {
+        project.remove();
+    }
+}
 
+function drawCommands(commands: string[], width: number, height: number, layer: paper.Layer) {
     let pathPoints: paper.Point[] = [];
 
     let penUp = true;
@@ -79,8 +87,4 @@ export function renderCommandsToSvgJson(commands: string[], width: number, heigh
     backgroundPath.strokeColor = new paper.Color('transparent');
     layer.addChild(backgroundPath);
     backgroundPath.sendToBack();
-    
-    return paper.project.exportJSON({
-        asString: true,
-    });
 }

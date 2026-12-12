@@ -2,7 +2,7 @@ import { renderCommandsToSvgJson } from "./toSvgJson";
 import { renderSvgJsonToCommands } from "./toCommands";
 import { vectorizeImageData } from './vectorizer';
 import { renderRasterZigZag } from './zigzag';
-import { renderCmykZigZag } from './cmykZigzag';
+import { renderCmykZigZag, CmykChannelResult } from './cmykZigzag';
 import { renderFiniteCurve } from './finiteCurve';
 import { InfillDensities, RequestTypes } from "./types";
 
@@ -21,7 +21,7 @@ self.onmessage = async (e: MessageEvent<any>) => {
     } else if (isRenderRasterZigZagRequest(e.data)) {
         renderZigZag(e.data);
     } else if (isRenderCmykZigZagRequest(e.data)) {
-        renderCmykZigZagRequest(e.data);
+        postChannels(renderCmykZigZag(e.data, updateStatusFn));
     } else if (isRenderFiniteCurveRequest(e.data)) {
         await renderFiniteCurveRequest(e.data);
     } else {
@@ -89,8 +89,7 @@ function renderZigZag(request: RequestTypes.RenderRasterZigZagRequest) {
     });
 }
 
-function renderCmykZigZagRequest(request: RequestTypes.RenderCmykZigZagRequest) {
-    const channels = renderCmykZigZag(request, updateStatusFn);
+function postChannels(channels: CmykChannelResult[]) {
     // The top-level fields describe all channels together; each channel is drawn on its own.
     self.postMessage({
         type: "renderer",

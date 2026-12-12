@@ -19,8 +19,8 @@ async function execute({ imageState, params, backendState, onStatus, worker }: E
       heightMm,
       ...getLocalHome(backendState, placement),
       placement,
-      lineSpacing: Number(params['lineSpacing'] ?? 4),
-      amplitude: Number(params['amplitude'] ?? 2),
+      lineSpacing: Number(params['lineSpacing'] ?? 5),
+      amplitude: Number(params['amplitude'] ?? 3),
       brightness: Number(params['brightness'] ?? 0),
       contrast: Number(params['contrast'] ?? 0),
       blackPoint: Number(params['blackPoint'] ?? 0) / 100,
@@ -46,8 +46,8 @@ export const cmykZigZagRenderer: RendererDefinition = {
   inputType: 'raster',
   params: [
     { type: 'row', items: [
-      { type: 'slider', id: 'lineSpacing', label: 'Spacing (mm)', min: 1, max: 20, step: 1, default: 4 },
-      { type: 'slider', id: 'amplitude', label: 'Amplitude (mm)', min: 0.5, max: 10, step: 0.5, default: 2 },
+      { type: 'slider', id: 'lineSpacing', label: 'Spacing (mm)', min: 1, max: 20, step: 1, default: 5 },
+      { type: 'slider', id: 'amplitude', label: 'Amplitude (mm)', min: 0.5, max: 10, step: 0.5, default: 3 },
     ]},
     { type: 'row', items: [
       { type: 'slider', id: 'brightness', label: 'Brightness', min: -100, max: 100, step: 5, default: 0 },
