@@ -301,7 +301,9 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
 
       {/* Channel picker for multi-pass renderers */}
       {channels && (
-        <div className="flex rounded-xl border border-gray-700 bg-gray-800 p-1 gap-1" role="radiogroup" aria-label="Channel">
+        // Buttons sized by their labels, spare room shared out; on phones the swatch sits
+        // above the label so the whole row fits even on a 320 px screen
+        <div className="flex rounded-xl border border-gray-700 bg-gray-800 p-0.5 gap-0.5 sm:p-1 sm:gap-1" role="radiogroup" aria-label="Channel">
           {[{ id: ALL_CHANNELS, label: 'All', color: null as string | null }, ...channels].map((c) => {
             const active = c.id === channelId
             return (
@@ -310,7 +312,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
                 role="radio"
                 aria-checked={active}
                 onClick={() => setChannelId(c.id)}
-                className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs sm:text-sm transition-colors ${active ? 'bg-gray-950 text-white ring-1 ring-cyan-500' : 'text-gray-400 hover:text-gray-200'}`}
+                className={`flex-auto flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-lg px-0 sm:px-2 py-1.5 text-[11px] leading-tight sm:text-sm transition-colors ${active ? 'bg-gray-950 text-white ring-1 ring-cyan-500' : 'text-gray-400 hover:text-gray-200'}`}
               >
                 {c.color ? (
                   <span className="inline-block w-3 h-3 rounded-full shrink-0" style={{ background: c.color }} />

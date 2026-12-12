@@ -42,7 +42,7 @@ async function execute({ imageState, params, backendState, onStatus, worker }: E
 export const cmykZigZagRenderer: RendererDefinition = {
   id: 'cmykZigZag',
   label: 'CMYK Zig-Zag',
-  description: 'Colour photo as four zig-zag passes — cyan, magenta, yellow and black markers, each at its own angle',
+  description: 'Zig-zag scan lines in CMYK colors for full color images. Drawn in 4 passes.',
   inputType: 'raster',
   params: [
     { type: 'row', items: [

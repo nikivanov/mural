@@ -245,7 +245,7 @@ function splitLongPaths(scope: paper.PaperScope) {
 /** Converts Paper.js JSON back to a canvas data URL for preview.
  *  penWidthMm: physical pen stroke width — used to set correct stroke thickness and
  *  upscale the canvas so thin strokes remain visible. Defaults to 1mm.
- *  strokeColor: marker colour, black by default. */
+ *  strokeColor: marker color, black by default. */
 export function jsonToPreviewDataUrl(json: string, width: number, height: number, penWidthMm = 1, strokeColor?: string): string {
   return layersToPreviewDataUrl([{ json, color: strokeColor }], width, height, penWidthMm)
 }
@@ -291,7 +291,7 @@ function layersToPreviewDataUrl(
       layer.getItems({ match: (item: any) => item.strokeColor != null })
         .forEach((item: any) => {
           item.strokeWidth = penWidthMm
-          // Recolour pen strokes only, not the background's transparent outline
+          // Recolor pen strokes only, not the background's transparent outline
           if (color && item.strokeColor.alpha > 0) item.strokeColor = new scope.Color(color)
         })
       if (blendMode) (layer as any).blendMode = blendMode
