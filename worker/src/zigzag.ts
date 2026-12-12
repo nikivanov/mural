@@ -4,6 +4,7 @@ import { dedupeCommands } from './deduplicator';
 import { measureDistance } from './measurer';
 import { renderCommandsToSvgJson } from './toSvgJson';
 import { createRasterField } from './rasterField';
+import { cmykInks } from './cmyk';
 
 /**
  * Clip parametric line P(t) = (ox + t*dx, oy + t*dy) to the rectangle
@@ -45,6 +46,9 @@ export function renderRasterZigZag(
     const amplitude = ink && request.amplitude === 0 ? lineSpacing * 0.46 : request.amplitude;
     const continuousPath = !ink && request.continuousPath;
     const liftOnTransparent = !!ink || request.liftOnTransparent;
+    // A full triangle spans 2 mm. Successive inks start a quarter-cycle apart.
+    const phase = ink ? cmykInks.indexOf(ink) * 0.5 : 0;
+    const sampleStep = ink ? 0.5 : 1;
 
     updateStatus('Sampling image');
     const field = createRasterField(imageData, widthMm, heightMm, { brightness, contrast, blackPoint, whitePoint, gamma }, ink);
@@ -86,10 +90,10 @@ export function renderRasterZigZag(
 
         const { tMin, tMax } = clip;
 
-        const points: { x: number; y: number }[] = [];
+        const points: { x: number; y: number; turn: boolean }[] = [];
         const rawPoints: { x: number; y: number }[] = []; // unclamped, used for boundary trimming
 
-        // 1 mm footprint = the sample step, so each sample averages the ink area it covers.
+        // Keep the same 1 mm ink footprint for all phases.
         const samplePixel = (x_mm: number, y_mm: number): { darkness: number; alpha: number } => ({
             darkness: field.darknessAt(x_mm, y_mm, 1),
             alpha: field.alphaAt(x_mm, y_mm),
@@ -97,22 +101,27 @@ export function renderRasterZigZag(
 
         const alphas: number[] = [];
 
-        // AM-only: fixed 1 mm steps, triangle wave.
-        const numSamples = Math.ceil(tMax - tMin) + 1;
+        // CMYK checks the same wall positions for all inks, including half-mm turns.
+        const span = tMax - tMin;
+        const numSamples = Math.ceil(span / sampleStep) + 1;
         for (let j = 0; j < numSamples; j++) {
-            const t = Math.min(tMin + j, tMax);
+            const t = Math.min(tMin + j * sampleStep, tMax);
             const x_mm = ox + t * lineDx;
             const y_mm = oy + t * lineDy;
             const { darkness, alpha } = samplePixel(x_mm, y_mm);
             // Very faint areas of a separation should expose the wall between strokes.
             alphas.push(ink && darkness <= 0.045 ? 0 : alpha);
-            const sign = j % 2 === 0 ? 1 : -1;
-            const rawX = x_mm + sign * darkness * amplitude * perpDx;
-            const rawY = y_mm + sign * darkness * amplitude * perpDy;
+            const phasePosition = Math.min(j * sampleStep, span) - phase;
+            const wave = ink
+                ? 1 - 2 * Math.abs(phasePosition - 2 * Math.round(phasePosition / 2))
+                : (j % 2 === 0 ? 1 : -1);
+            const rawX = x_mm + wave * darkness * amplitude * perpDx;
+            const rawY = y_mm + wave * darkness * amplitude * perpDy;
             rawPoints.push({ x: rawX, y: rawY });
             points.push({
                 x: Math.max(imageLeft, Math.min(imageRight, rawX)),
                 y: Math.max(imageTop, Math.min(imageBottom, rawY)),
+                turn: Math.abs(wave) === 1,
             });
         }
 
@@ -144,7 +153,10 @@ export function renderRasterZigZag(
             let current: { x: number; y: number }[] = [];
             for (let i = 0; i < activePoints.length; i++) {
                 if (activeAlphas[i] !== 0) {
-                    current.push(activePoints[i]);
+                    // Midpoints check coverage. Emit true turns and the two ends of each inked run.
+                    if (activePoints[i].turn || !activeAlphas[i - 1] || !activeAlphas[i + 1]) {
+                        current.push(activePoints[i]);
+                    }
                 } else if (current.length) {
                     if (current.length >= minimumPoints) segments.push(current);
                     current = [];
