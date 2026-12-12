@@ -31,7 +31,7 @@ export type RendererParam =
 export interface RendererChannel {
   id: string
   label: string
-  /** Preview stroke colour */
+  /** Preview stroke color */
   color: string
 }
 

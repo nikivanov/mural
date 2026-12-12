@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { getState, enableMockMode, beginSetup, markCorners } from './api'
 import { showAlert, showConfirm, showErrorAlert } from './components/AlertModal'
+import { showHoldConfirm } from './components/HoldConfirmModal'
 import type { AcceptedDrawing, BackendState, BotAction, DrawingArea, UiPhase } from './types'
 import { refitSvg, type SvgState } from './svgControl'
 import { refitRaster, type RasterImageState } from './rasterControl'
@@ -252,6 +253,36 @@ export default function App() {
     }
   }
 
+  /** Re-homing forgets the home position, so a homed bot asks first */
+  async function handleRehome() {
+    if (backendState?.homed) {
+      const confirmed = await showHoldConfirm({
+        title: 'Re-home Mural?',
+        message:
+          "Mural will forget its current home position. You'll retract the belts onto the homing screws, Mural will move back to its home position, and then you'll calibrate the pen again.\n\n" +
+          "Cancelling partway won't bring the old home position back: Mural will have to finish setup before it can mark or draw.",
+        confirmLabel: 'Re-home',
+      })
+      if (!confirmed) return
+    }
+    await startSetup(false)
+  }
+
+  /** Recalibrating replaces the pen distance, so a calibrated pen asks first */
+  async function handleRecalibratePen() {
+    if (backendState?.penReady) {
+      const confirmed = await showHoldConfirm({
+        title: 'Recalibrate the pen?',
+        message:
+          "The pen will be lifted fully and you'll set how far it reaches the wall again. Mural may move up or down while you test it.\n\n" +
+          'The new setting replaces the current one, which is kept only if you cancel.',
+        confirmLabel: 'Recalibrate pen',
+      })
+      if (!confirmed) return
+    }
+    await startSetup(true)
+  }
+
   function handleSetupCancelled(s: BackendState) {
     setPendingAction(null)
     enterState(s)
@@ -281,6 +312,16 @@ export default function App() {
     }
     const rect = action === 'markArea' ? getAreaMarkRect(backendState, drawing) : drawing?.bounds
     if (!rect) return
+    const what = action === 'markArea' ? 'drawing area' : 'drawing'
+    const confirmed = await showHoldConfirm({
+      title: action === 'markArea' ? 'Mark the area corners?' : 'Mark the drawing corners?',
+      message:
+        `Mural will move to each corner of the ${what} (${Math.round(rect.width)} × ${Math.round(rect.height)} mm) ` +
+        `and draw an L-shaped mark ${MARK_ARM_MM} mm long at each one.\n\n` +
+        "The marks go on the wall and can't be undone. Check that the right marker is loaded and nothing is in Mural's way.",
+      confirmLabel: action === 'markArea' ? 'Mark area corners' : 'Mark drawing corners',
+    })
+    if (!confirmed) return
     try {
       enterState(await markCorners(rect, MARK_ARM_MM))
     } catch (err) {
@@ -379,8 +420,8 @@ export default function App() {
           onChooseImage={handleChooseImage}
           onAdjustImage={handleAdjustImage}
           onRender={handleRender}
-          onPrepareBot={() => startSetup(false)}
-          onRecalibratePen={() => startSetup(true)}
+          onPrepareBot={handleRehome}
+          onRecalibratePen={handleRecalibratePen}
           onAction={handleAction}
           onDismissPending={() => setPendingAction(null)}
         />

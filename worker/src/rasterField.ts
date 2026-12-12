@@ -37,7 +37,7 @@ const MAX_FIELD_DIM = 1600;
 const PAPER_WHITE = 250;
 
 /**
- * Ideal coverage (0-1) of one CMYK ink for an RGB colour (0-255 each), with full gray
+ * Ideal coverage (0-1) of one CMYK ink for an RGB color (0-255 each), with full gray
  * component replacement: black carries all the gray.
  */
 export function inkCoverage(channel: Exclude<RasterChannel, 'luma'>, r: number, g: number, b: number): number {
