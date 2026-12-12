@@ -1,5 +1,6 @@
 import { rasterizeImage } from '../rasterControl'
-import { computeImageBoundsMm, listenForRendererResult, type ExecuteOpts, type RendererDefinition } from './index'
+import { cmykInks } from '../types'
+import { computeImageBoundsMm, listenForRendererResult, type ExecuteOpts, type RendererDefinition, type RendererParam } from './index'
 
 async function execute({ imageState, params, backendState, onStatus, worker }: ExecuteOpts) {
   if (!imageState) throw new Error('rasterZigZag requires imageState')
@@ -12,6 +13,8 @@ async function execute({ imageState, params, backendState, onStatus, worker }: E
   worker.postMessage(
     {
       type: 'renderRasterZigZag',
+      ink: params['ink'],
+      showFullColor: params.ink && params.showFullColor ? true : undefined,
       imageData,
       widthMm: imageState.width,
       heightMm,
@@ -37,30 +40,53 @@ async function execute({ imageState, params, backendState, onStatus, worker }: E
   return resultPromise
 }
 
-export const rasterZigZagRenderer: RendererDefinition = {
-  id: 'rasterZigZag',
-  label: 'Raster Zig-Zag',
-  description: 'Converts a photo to zig-zag scan lines — darker areas = taller zig-zags',
-  inputType: 'raster',
-  params: [
+function zigZagParams(cmyk: boolean): RendererParam[] {
+  const angle = { type: 'slider', id: 'angle', label: 'Angle (°)', min: -90, max: 90, step: 15, default: 0 } as const
+  return [
     { type: 'row', items: [
       { type: 'slider', id: 'lineSpacing', label: 'Spacing (mm)', min: 1, max: 20, step: 1, default: 5 },
-      { type: 'slider', id: 'amplitude', label: 'Amplitude (mm)', min: 0.5, max: 10, step: 0.5, default: 3 },
+      {
+        type: 'slider', id: 'amplitude', label: cmyk ? 'Amplitude (mm, 0 = auto)' : 'Amplitude (mm)',
+        min: cmyk ? 0 : 0.5, max: 10, step: 0.5, default: cmyk ? 0 : 3,
+      },
     ]},
     { type: 'row', items: [
-      { type: 'slider', id: 'brightness', label: 'Brightness', min: -100, max: 100, step: 5, default: 0 },
-      { type: 'slider', id: 'contrast', label: 'Contrast', min: -100, max: 100, step: 5, default: 0 },
+      { type: 'slider', id: 'brightness', label: 'Brightness', min: -100, max: 100, step: 5, default: cmyk ? -5 : 0 },
+      { type: 'slider', id: 'contrast', label: 'Contrast', min: -100, max: 100, step: 5, default: cmyk ? 75 : 0 },
     ]},
     { type: 'row', items: [
       { type: 'slider', id: 'blackPoint', label: 'Black Point', min: 0, max: 90, step: 5, default: 0 },
       { type: 'slider', id: 'whitePoint', label: 'White Point', min: 10, max: 100, step: 5, default: 100 },
       { type: 'slider', id: 'gamma', label: 'Gamma', min: 0.3, max: 3, step: 0.1, default: 1 },
     ]},
-    { type: 'row', items: [
-      { type: 'slider', id: 'angle', label: 'Angle (°)', min: -90, max: 90, step: 15, default: 0 },
+    cmyk ? angle : { type: 'row', items: [
+      angle,
       { type: 'checkbox', id: 'liftOnTransparent', label: 'Lift On Transparent', default: false },
       { type: 'checkbox', id: 'continuousPath', label: 'Link Scan Lines', default: true },
     ]},
+  ]
+}
+
+export const rasterZigZagRenderer: RendererDefinition = {
+  id: 'rasterZigZag',
+  label: 'Raster Zig-Zag',
+  description: 'Converts a photo to zig-zag scan lines — darker areas = taller zig-zags',
+  inputType: 'raster',
+  params: zigZagParams(false),
+  execute,
+}
+
+export const cmykZigZagRenderer: RendererDefinition = {
+  id: 'cmykZigZag',
+  label: 'CMYK Zig-Zag',
+  description: 'Draw one ink pass at a time. Keep the same placement for all four markers.',
+  inputType: 'raster',
+  params: [
+    {
+      type: 'select', id: 'ink', label: 'Ink pass', default: 'Y',
+      options: Object.entries(cmykInks).map(([value, { name }]) => ({ value, label: name })),
+    },
+    ...zigZagParams(true),
   ],
   execute,
 }

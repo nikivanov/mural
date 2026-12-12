@@ -97,13 +97,14 @@ export function listenForRendererResult(
 
 import { pathTracingRenderer } from './pathTracing'
 import { outlineTraceRenderer } from './outlineTrace'
-import { rasterZigZagRenderer } from './rasterZigZag'
+import { rasterZigZagRenderer, cmykZigZagRenderer } from './rasterZigZag'
 import { finiteCurveRenderer } from './finiteCurve'
 
 export const RENDERERS: RendererDefinition[] = [
   pathTracingRenderer,
   outlineTraceRenderer,
   rasterZigZagRenderer,
+  cmykZigZagRenderer,
   finiteCurveRenderer,
 ]
 

@@ -1,3 +1,4 @@
+import type { CmykInk } from './cmyk';
 
 export type updateStatusFn = (status: string) => void;
 
@@ -44,6 +45,8 @@ export namespace RequestTypes {
 
     export type RenderRasterZigZagRequest = {
         type: 'renderRasterZigZag',
+        ink?: CmykInk,
+        showFullColor?: boolean,
         imageData: ImageData,
         widthMm: number,
         heightMm: number,

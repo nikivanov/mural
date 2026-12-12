@@ -1,4 +1,5 @@
 import paper from 'paper'
+import { cmykInks, type InkLayer } from './types'
 
 export const RENDER_SCALE = 2
 
@@ -227,7 +228,9 @@ function splitLongPaths(scope: paper.PaperScope) {
 /** Converts Paper.js JSON back to a canvas data URL for preview.
  *  penWidthMm: physical pen stroke width — used to set correct stroke thickness and
  *  upscale the canvas so thin strokes remain visible. Defaults to 1mm. */
-export function jsonToPreviewDataUrl(json: string, width: number, height: number, penWidthMm = 1): string {
+export async function jsonToPreviewDataUrl(
+  json: string | InkLayer[], width: number, height: number, penWidthMm: number, signal: AbortSignal,
+): Promise<string | null> {
   // Scale canvas up so that penWidthMm renders as at least 1.5px
   const scale = Math.min(3, Math.max(1, 1.5 / penWidthMm))
   const canvas = document.createElement('canvas')
@@ -241,17 +244,40 @@ export function jsonToPreviewDataUrl(json: string, width: number, height: number
   // Scale the view so the drawing fills the upscaled canvas
   scope.view.zoom = scale
   scope.view.center = new paper.Point(width / 2, height / 2)
-  scope.project.importJSON(json)
-  splitLongPaths(scope)
-  // Override stroke width to match actual pen so ink coverage per area is correct
-  scope.project.getItems({ match: (item: any) => item.strokeColor != null })
-    .forEach((item: any) => { item.strokeWidth = penWidthMm })
-  ;(scope.view as unknown as { draw(): void }).draw()
-  const dataUrl = canvas.toDataURL()
-
-  scope.project.clear()
-  document.body.removeChild(canvas)
-  return dataUrl
+  const layers = typeof json === 'string' ? [{ svgJson: json, ink: null }] : json
+  const proof = layers.length === 1 ? canvas : document.createElement('canvas')
+  const ctx = proof === canvas ? null : proof.getContext('2d')!
+  if (ctx) {
+    proof.width = canvas.width
+    proof.height = canvas.height
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, proof.width, proof.height)
+    // Each worker layer has a white background. Multiply preserves earlier
+    // inks and darkens intersections where two markers cross.
+    ctx.globalCompositeOperation = 'multiply'
+  }
+  try {
+    for (const layer of layers) {
+      if (ctx) await new Promise(resolve => setTimeout(resolve, 0))
+      if (signal.aborted) return null
+      scope.activate()
+      scope.project.clear()
+      scope.project.importJSON(layer.svgJson)
+      splitLongPaths(scope)
+      const color = layer.ink && new scope.Color(cmykInks[layer.ink].color)
+      scope.project.getItems({ match: (item: paper.Item) => item.strokeColor != null })
+        .forEach(item => {
+          item.strokeWidth = penWidthMm
+          if (color && item.strokeColor!.alpha > 0) item.strokeColor = color
+        })
+      scope.view.update()
+      ctx?.drawImage(canvas, 0, 0)
+    }
+    return proof.toDataURL()
+  } finally {
+    scope.project.remove()
+    canvas.remove()
+  }
 }
 
 // ---------------------------------------------------------------------------

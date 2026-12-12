@@ -1,3 +1,5 @@
+import { inkCoverage, type CmykInk } from './cmyk';
+
 export type RasterFieldOpts = {
     brightness: number;
     contrast: number;
@@ -39,6 +41,7 @@ export function createRasterField(
     widthMm: number,
     heightMm: number,
     opts: RasterFieldOpts,
+    ink?: CmykInk,
 ): RasterField {
     const { data, width: srcW, height: srcH } = imageData;
     const { brightness, contrast, blackPoint, whitePoint, gamma } = opts;
@@ -60,7 +63,13 @@ export function createRasterField(
             const i = (sy * srcW + sx) * 4;
             const a = data[i + 3] / 255;
             // Composite against white so transparent areas read as white (not black).
-            let luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+            let luma = ink
+                ? 255 * (1 - inkCoverage(ink, data[i], data[i + 1], data[i + 2]))
+                : 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+            const bi = by * w + bx;
+            count[bi]++;
+            // Tone adjustments must never introduce this ink into an unprinted area.
+            if (ink && (luma === 255 || a === 0)) continue;
             luma = luma * a + 255 * (1 - a);
             luma += brightness * (128 / 100);
             if (contrast !== 0) luma = contrastFactor * (luma - 127.5) + 127.5;
@@ -70,10 +79,8 @@ export function createRasterField(
                 : 0.5;
             let darkness = 1 - t;
             if (gamma !== 1) darkness = Math.pow(darkness, gamma);
-            const bi = by * w + bx;
             darkSum[bi] += darkness;
             alphaSum[bi] += data[i + 3];
-            count[bi]++;
         }
     }
 
