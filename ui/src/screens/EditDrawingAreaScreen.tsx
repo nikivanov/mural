@@ -34,6 +34,31 @@ function Field({ label, hint, children }: { label: string; hint?: React.ReactNod
   )
 }
 
+/** A row of mutually exclusive link-style options, separated by dots. */
+function Choices<T extends string>({ options, active, onSelect }: {
+  options: { value: T; label: string; title: string }[]
+  active: string
+  onSelect: (value: T) => void
+}) {
+  return (
+    <span className="flex items-center gap-2">
+      {options.map((o, i) => (
+        <span key={o.value} className="contents">
+          {i > 0 && <span aria-hidden className="text-gray-500">·</span>}
+          <button
+            type="button"
+            onClick={() => onSelect(o.value)}
+            className={active === o.value ? 'text-cyan-300 font-semibold' : 'text-cyan-500 hover:text-cyan-300'}
+            title={o.title}
+          >
+            {o.label}
+          </button>
+        </span>
+      ))}
+    </span>
+  )
+}
+
 /** max: width runs to the safe area's right edge. center: equal margins on both sides.
  *  manual: the width the user typed. */
 type WidthMode = 'max' | 'center' | 'manual'
@@ -44,6 +69,10 @@ function widthFor(mode: WidthMode, safeWidth: number, x: number, typed: number):
   if (mode === 'center') return safeWidth - 2 * offset
   return typed
 }
+
+/** Width:height proportions the max height can follow; 'manual' is the height the user typed. */
+const HEIGHT_RATIOS = { '4:3': 3 / 4, '16:9': 9 / 16 } as const
+type HeightMode = keyof typeof HEIGHT_RATIOS | 'manual'
 
 const toText = (v: number) => String(Math.round(v * 10) / 10)
 const parse = (s: string) => (s.trim() === '' ? NaN : Number(s))
@@ -65,6 +94,14 @@ export function EditDrawingAreaScreen({ initialArea, onDone, onSaved, onBack, be
     if (Math.abs(widthFor('center', safeWidth, x, width) - width) < 0.5) return 'center'
     return 'manual'
   })
+  // Outside manual mode the max height follows the width at the chosen proportion.
+  const [heightMode, setHeightMode] = useState<HeightMode>(() => {
+    if (initialArea?.maxHeight == null) return 'manual'
+    const { width, maxHeight } = initialArea
+    const match = (Object.keys(HEIGHT_RATIOS) as (keyof typeof HEIGHT_RATIOS)[])
+      .find((r) => Math.abs(width * HEIGHT_RATIOS[r] - maxHeight) < 0.5)
+    return match ?? 'manual'
+  })
   const [busy, setBusy] = useState(false)
 
   const D = parse(topDistance)
@@ -76,7 +113,7 @@ export function EditDrawingAreaScreen({ initialArea, onDone, onSaved, onBack, be
     x: xMm,
     y: parse(y),
     width: widthMm,
-    maxHeight: maxHeight.trim() === '' ? null : parse(maxHeight),
+    maxHeight: heightMode !== 'manual' ? Math.round(widthMm * HEIGHT_RATIOS[heightMode] * 10) / 10 : maxHeight.trim() === '' ? null : parse(maxHeight),
   }
   const error = validateArea(area)
   const trimmedName = name.trim()
@@ -141,19 +178,14 @@ export function EditDrawingAreaScreen({ initialArea, onDone, onSaved, onBack, be
         <Field
           label="Width (mm)"
           hint={
-            <span className="flex gap-3">
-              {(['max', 'center'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setWidthMode(mode)}
-                  className={widthMode === mode ? 'text-cyan-300 font-semibold' : 'text-cyan-500 hover:text-cyan-300'}
-                  title={mode === 'max' ? 'Run to the right edge of the safe area' : 'Same margin on both sides (X offset)'}
-                >
-                  {mode === 'max' ? 'Max' : 'Center'}
-                </button>
-              ))}
-            </span>
+            <Choices
+              options={[
+                { value: 'max', label: 'Max', title: 'Run to the right edge of the safe area' },
+                { value: 'center', label: 'Center', title: 'Same margin on both sides (X offset)' },
+              ]}
+              active={widthMode}
+              onSelect={setWidthMode}
+            />
           }
         >
           <input
@@ -168,13 +200,29 @@ export function EditDrawingAreaScreen({ initialArea, onDone, onSaved, onBack, be
             className={inputClass}
           />
         </Field>
-        <Field label="Max height (mm)" hint="Blank: the drawing decides">
+        <Field
+          label="Max height (mm)"
+          hint={
+            <Choices
+              options={(Object.keys(HEIGHT_RATIOS) as (keyof typeof HEIGHT_RATIOS)[]).map((ratio) => ({
+                value: ratio,
+                label: ratio,
+                title: `Height = width × ${ratio.split(':')[1]}/${ratio.split(':')[0]}`,
+              }))}
+              active={heightMode}
+              onSelect={setHeightMode}
+            />
+          }
+        >
           <input
             type="number"
             inputMode="decimal"
             min={0}
-            value={maxHeight}
-            onChange={(e) => setMaxHeight(e.target.value)}
+            value={heightMode !== 'manual' ? (area.maxHeight !== null && Number.isFinite(area.maxHeight) ? toText(area.maxHeight) : '') : maxHeight}
+            onChange={(e) => {
+              setHeightMode('manual')
+              setMaxHeight(e.target.value)
+            }}
             placeholder="No limit"
             className={inputClass}
           />
