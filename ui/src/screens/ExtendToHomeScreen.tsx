@@ -4,13 +4,15 @@ import { showErrorAlert } from '../components/AlertModal'
 import type { BackendState } from '../types'
 import { Card } from '../components/Card'
 import { Button } from '../components/Button'
+import { SetupSteps } from '../components/SetupSteps'
 
 interface Props {
   state: BackendState
   onDone: (state: BackendState) => void
+  onCancelled: (state: BackendState) => void
 }
 
-export function ExtendToHomeScreen({ state, onDone }: Props) {
+export function ExtendToHomeScreen({ state, onDone, onCancelled }: Props) {
   const [extending, setExtending] = useState(state.moving === true || state.startedHoming === true)
 
   useEffect(() => {
@@ -55,6 +57,7 @@ export function ExtendToHomeScreen({ state, onDone }: Props) {
       title="Extend Belts"
       subtitle="The belts will extend to their home position. Make sure the belts are unobstructed and the motors do not skip, or the drawing accuracy may be affected."
     >
+      <SetupSteps step={1} canCancel={!extending} onCancelled={onCancelled} />
       {extending ? (
         <div className="flex flex-col items-center gap-4 py-4">
           <div className="w-10 h-10 border-4 border-gray-700 border-t-cyan-500 rounded-full animate-spin" />

@@ -2,7 +2,7 @@ import { Command, RequestTypes, updateStatusFn } from './types';
 import { generatePaths } from './generator';
 import { generateInfills } from './infill';
 import { optimizePaths } from './optimizer';
-import { renderPathsToCommands } from './renderer';
+import { placeCommands, renderPathsToCommands } from './renderer';
 import { trimCommands } from './trimmer';
 import { dedupeCommands } from './deduplicator';
 import { measureDistance } from './measurer';
@@ -44,14 +44,16 @@ export async function renderSvgJsonToCommands(
     const commands = renderPathsToCommands(optimizedPaths, request.width, request.height);
     commands.push('p0');
 
-    const trimmedCommands = trimCommands(commands);
+    const placed = placeCommands(commands, request.placement, request.width, request.height);
+
+    const trimmedCommands = trimCommands(placed.commands);
 
     updateStatusFn("Simplifying commands");
 
     const dedupedCommands = dedupeCommands(trimmedCommands);
 
     updateStatusFn("Measuring total distance");
-    dedupedCommands.unshift(`h${request.height}`);
+    dedupedCommands.unshift(`h${+placed.height.toFixed(1)}`);
     const distances = measureDistance(dedupedCommands);
     const totalDistance = +distances.totalDistance.toFixed(1);
     dedupedCommands.unshift(`d${totalDistance}`);
@@ -62,6 +64,8 @@ export async function renderSvgJsonToCommands(
         distance: totalDistance,
         drawDistance: +distances.drawDistance.toFixed(1),
         penLiftCount: distances.penLiftCount,
+        width: placed.width,
+        height: placed.height,
     };
 }
 

@@ -15,5 +15,7 @@ class Pen {
     void slowUp();
     void slowDown();
     bool isDown();
+    bool isReady() { return penDistance != -1; }
+    int getPenDistance() { return penDistance; }
 };
 #endif

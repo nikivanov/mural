@@ -1,51 +1,30 @@
 import { useState, useEffect } from 'react'
-import type { BackendState } from '../types'
+import type { AcceptedDrawing, BackendState, Rect, RunState } from '../types'
+import { getDrawnBounds } from '../bounds'
 import type { SvgState } from '../svgControl'
 import type { RasterImageState } from '../rasterControl'
-import { jsonToPreviewDataUrl, getRenderedHeight } from '../svgControl'
+import { jsonToPreviewDataUrl, channelsToPreviewDataUrl, getRenderedHeight } from '../svgControl'
 import { getRasterRenderedHeight } from '../rasterControl'
 import { type RendererDefinition, type RendererParamLeaf, type RendererParamValue } from '../renderers/index'
 import { useWorkerRenderer } from '../hooks/useWorkerRenderer'
 import { Card } from '../components/Card'
 import { Slider } from '../components/Slider'
 import { Button } from '../components/Button'
+import { AreaDiagram } from '../components/AreaDiagram'
+import { getActiveArea, getPlacedHeight } from '../drawingArea'
+import { buildRunMeta } from '../run'
 
-
-const hatchStyle: React.CSSProperties = {
-  backgroundColor: '#111',
-  backgroundImage: [
-    'repeating-linear-gradient(45deg, rgba(255,255,255,0.05) 0, rgba(255,255,255,0.05) 1px, transparent 0, transparent 50%)',
-    'repeating-linear-gradient(-45deg, rgba(255,255,255,0.05) 0, rgba(255,255,255,0.05) 1px, transparent 0, transparent 50%)',
-  ].join(', '),
-  backgroundSize: '8px 8px',
-}
-
-const fmtMm = (v: number) => `${Math.round(v)} mm`
-
-const dimLineClass = 'absolute border-dashed border-gray-500/60 pointer-events-none z-10'
-
-function DimLabel({ left, top, centerY = true, children }: {
-  left: string
-  top: string
-  centerY?: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <span
-      className={`absolute -translate-x-1/2 ${centerY ? '-translate-y-1/2' : ''} text-[10px] leading-none px-1 py-0.5 rounded bg-gray-900/80 text-gray-300 whitespace-nowrap tabular-nums pointer-events-none z-20`}
-      style={{ left, top }}
-    >
-      {children}
-    </span>
-  )
-}
 
 interface Props {
   state: BackendState
   svgState?: SvgState
   imageState?: RasterImageState
   renderer: RendererDefinition
-  onAccept: (commands: string) => void
+  /** The multicolor run in progress: its settings can't change, and its drawn layers are ticked */
+  run?: RunState
+  /** Channel to select at first, e.g. the run's next layer */
+  initialChannel?: string
+  onAccept: (drawing: AcceptedDrawing) => void
   onBack: () => void
 }
 
@@ -61,13 +40,27 @@ function defaultParams(renderer: RendererDefinition): Record<string, RendererPar
   return p
 }
 
+/** Picker value that shows every channel together; preview only, it can't be drawn */
+const ALL_CHANNELS = 'all'
+
+function unionBounds(rects: (Rect | null)[]): Rect | null {
+  const present = rects.filter((r): r is Rect => r !== null)
+  if (present.length === 0) return null
+  const x = Math.min(...present.map((r) => r.x))
+  const y = Math.min(...present.map((r) => r.y))
+  const right = Math.max(...present.map((r) => r.x + r.width))
+  const bottom = Math.max(...present.map((r) => r.y + r.height))
+  return { x, y, width: right - x, height: bottom - y }
+}
+
 function renderLeaf(
   param: RendererParamLeaf,
   params: Record<string, RendererParamValue>,
   onChange: (id: string, value: RendererParamValue) => void,
+  locked: boolean,
 ) {
   if (param.type === 'slider') {
-    const disabled = param.disabledWhen ? params[param.disabledWhen.id] === param.disabledWhen.value : false
+    const disabled = locked || (param.disabledWhen ? params[param.disabledWhen.id] === param.disabledWhen.value : false)
     return (
       <Slider
         id={param.id}
@@ -82,7 +75,7 @@ function renderLeaf(
     )
   }
   if (param.type === 'checkbox') {
-    const disabled = param.disabledWhen ? params[param.disabledWhen.id] === param.disabledWhen.value : false
+    const disabled = locked || (param.disabledWhen ? params[param.disabledWhen.id] === param.disabledWhen.value : false)
     return (
       <label className={`flex items-center gap-2 cursor-pointer ${disabled ? 'opacity-40 pointer-events-none' : ''}`}>
         <input
@@ -103,7 +96,8 @@ function renderLeaf(
         <select
           value={String(params[param.id] ?? param.default)}
           onChange={(e) => onChange(param.id, e.target.value)}
-          className="w-full bg-gray-800 border border-gray-700 text-white rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+          disabled={locked}
+          className="w-full disabled:opacity-40 bg-gray-800 border border-gray-700 text-white rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500"
         >
           {param.options.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
@@ -115,9 +109,12 @@ function renderLeaf(
   return null
 }
 
-export function DrawingPreviewScreen({ state, svgState, imageState, renderer, onAccept, onBack }: Props) {
+export function DrawingPreviewScreen({ state, svgState, imageState, renderer, run, initialChannel, onAccept, onBack }: Props) {
+  // Rendering a run's layers with other settings would throw them out of line with the drawn ones
+  const locked = !!run
   const [params, setParams] = useState<Record<string, RendererParamValue>>(() => {
     const defaults = defaultParams(renderer)
+    if (run) return { ...defaults, ...run.meta.params }
     try {
       const saved = localStorage.getItem(`muralParams_${renderer.id}`)
       if (saved) return { ...defaults, ...JSON.parse(saved) }
@@ -134,24 +131,31 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   )
   const [commandsText, setCommandsText] = useState<string | null>(null)
 
-  const previewWidth = svgState?.width ?? imageState?.width ?? state.safeWidth ?? 1000
-  const previewHeight = svgState
-    ? getRenderedHeight(svgState)
-    : imageState ? getRasterRenderedHeight(imageState) : 1000
+  // Multi-channel renderers: which channel to preview and draw. Not a render param, so
+  // switching never re-renders.
+  const channels = renderer.channels ?? null
+  const [channelId, setChannelId] = useState<string>(() => {
+    if (initialChannel && channels?.some((c) => c.id === initialChannel)) return initialChannel
+    const saved = localStorage.getItem(`muralChannel_${renderer.id}`)
+    return saved && channels?.some((c) => c.id === saved) ? saved : ALL_CHANNELS
+  })
+  const selectedChannel = channels?.find((c) => c.id === channelId) ?? null
+  const channelResult = selectedChannel ? result?.channels?.find((c) => c.id === selectedChannel.id) ?? null : null
+  // What the status row describes: one channel, or for "All" every channel's totals
+  const stats = channelResult ?? result
+  const mustPickChannel = !!channels && !selectedChannel
+  // A channel can come out empty, e.g. no yellow anywhere in the image
+  const emptyChannel = !!channelResult && channelResult.drawDistance === 0
 
-  // Context-view geometry (only valid when topDistance is known)
-  const topDist = (state.topDistance && state.topDistance > 0) ? state.topDistance : null
-  const ctxOffsetX = topDist ? topDist * state.safeXFraction : 0
-  const ctxOffsetY = topDist ? topDist * state.safeYFraction : 0
-  const ctxTotalH = ctxOffsetY + previewHeight
-  const ctxDrawingLeftPct  = topDist ? (ctxOffsetX / topDist) * 100 : 0
-  const ctxDrawingTopPct   = topDist ? (ctxOffsetY / ctxTotalH) * 100 : 0
-  const ctxDrawingWidthPct = topDist ? (previewWidth / topDist) * 100 : 100
-  const ctxDrawingHeightPct = topDist ? (previewHeight / ctxTotalH) * 100 : 100
-  // Dimension annotation anchors: centre of the left margin, centre of the right margin, drawing mid-height
-  const ctxLeftGapXPct  = ctxDrawingLeftPct / 2
-  const ctxRightGapXPct = ctxDrawingLeftPct + ctxDrawingWidthPct + ctxDrawingLeftPct / 2
-  const ctxMidYPct      = ctxDrawingTopPct + ctxDrawingHeightPct / 2
+  // The worker returns the drawing placed in the drawing area: full area width,
+  // and no taller than the area's max height.
+  const area = getActiveArea(state)
+  const previewWidth = area.width
+  const previewHeight = getPlacedHeight(
+    state,
+    svgState ? getRenderedHeight(svgState) : imageState ? getRasterRenderedHeight(imageState) : 1000,
+  )
+  const topDist = area.topDistance > 0 ? area.topDistance : null
 
   const contextActive = showContext && !!topDist && !!previewUrl
 
@@ -162,20 +166,40 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   }, [])
 
   useEffect(() => {
-    localStorage.setItem(`muralParams_${renderer.id}`, JSON.stringify(params))
-  }, [params, renderer.id])
+    if (!locked) localStorage.setItem(`muralParams_${renderer.id}`, JSON.stringify(params))
+  }, [params, renderer.id, locked])
 
   useEffect(() => {
     localStorage.setItem('muralPenWidthMm', String(penWidthMm))
   }, [penWidthMm])
 
-  // Generate preview data URL when result or pen width changes
   useEffect(() => {
-    if (result) {
-      const url = jsonToPreviewDataUrl(result.svgJson, previewWidth, previewHeight, penWidthMm)
-      setPreviewUrl(url)
+    if (channels) localStorage.setItem(`muralChannel_${renderer.id}`, channelId)
+  }, [channels, channelId, renderer.id])
+
+  /** Every channel in its own color */
+  function allChannelsPreviewUrl(): string {
+    const colored = (channels ?? []).flatMap((c) => {
+      const r = result?.channels?.find((rc) => rc.id === c.id)
+      return r ? [{ json: r.svgJson, color: c.color }] : []
+    })
+    return channelsToPreviewDataUrl(colored, previewWidth, previewHeight, penWidthMm)
+  }
+
+  // Generate preview data URL when result, pen width or channel changes
+  useEffect(() => {
+    if (!result) return
+    if (channels && result.channels) {
+      setPreviewUrl(
+        channelResult && selectedChannel
+          ? jsonToPreviewDataUrl(channelResult.svgJson, previewWidth, previewHeight, penWidthMm, selectedChannel.color)
+          : allChannelsPreviewUrl(),
+      )
+    } else {
+      setPreviewUrl(jsonToPreviewDataUrl(result.svgJson, previewWidth, previewHeight, penWidthMm))
     }
-  }, [result, previewWidth, previewHeight, penWidthMm])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result, channels, channelResult, selectedChannel, previewWidth, previewHeight, penWidthMm])
 
   // Recompute the plain command text once per render result — reused for
   // upload, size drives the thermometer. Don't clear it while re-rendering
@@ -184,36 +208,62 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
   // the page on every slider drag.
   useEffect(() => {
     if (!result) return
-    setCommandsText(result.commands.join('\n'))
-  }, [result])
+    if (channels) {
+      // Only a single channel can be uploaded; "All" is a preview
+      setCommandsText(channelResult ? channelResult.commands.join('\n') : null)
+    } else {
+      setCommandsText(result.commands.join('\n'))
+    }
+  }, [result, channels, channelResult])
 
   function triggerRender(p: Record<string, RendererParamValue>) {
     render(renderer, { svgState, imageState }, p, state)
   }
 
   function handleParamChange(id: string, value: RendererParamValue) {
+    if (locked) return
     let newParams = { ...params, [id]: value }
     setParams(newParams)
     triggerRender(newParams)
   }
 
   function handleAccept() {
-    if (!commandsText) return
-    onAccept(commandsText)
+    if (!commandsText || !result || !previewUrl) return
+    if (channels) {
+      if (!channelResult || !selectedChannel || emptyChannel) return
+      // Channels with strokes, in drawing order; a run keeps the layers it started with
+      const layers = channels.flatMap((c) => {
+        const r = result.channels?.find((rc) => rc.id === c.id)
+        const inRun = run ? run.layers.includes(c.id) : !!r && r.drawDistance > 0
+        return r && inRun ? [{ id: c.id, label: c.label, color: c.color, commands: r.commands.join('\n') }] : []
+      })
+      onAccept({
+        commands: commandsText,
+        // The whole picture: the workspace shows which layer is next
+        previewUrl: allChannelsPreviewUrl(),
+        width: previewWidth,
+        height: previewHeight,
+        // Every channel's strokes, so marking the drawing's corners lines up all the passes
+        bounds: unionBounds((result.channels ?? []).map((c) => getDrawnBounds(c.commands))),
+        channel: { id: selectedChannel.id, label: selectedChannel.label, color: selectedChannel.color },
+        layers,
+        runMeta: run?.meta ?? buildRunMeta(renderer, params, { svgState, rasterState: imageState }, area),
+      })
+      return
+    }
+    onAccept({
+      commands: commandsText,
+      previewUrl,
+      width: previewWidth,
+      height: previewHeight,
+      bounds: getDrawnBounds(result.commands),
+    })
   }
 
   function handleReset() {
     const defaults = defaultParams(renderer)
     setParams(defaults)
     triggerRender(defaults)
-  }
-
-  const contextDrawingStyle: React.CSSProperties = {
-    position: 'absolute',
-    left:   `${ctxDrawingLeftPct}%`,
-    top:    `${ctxDrawingTopPct}%`,
-    width:  `${ctxDrawingWidthPct}%`,
-    height: `${ctxDrawingHeightPct}%`,
   }
 
   return (
@@ -224,51 +274,25 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
         style={{ aspectRatio: `${previewWidth} / ${previewHeight}` }}
       >
         {contextActive ? (
-          <div
-            className={`absolute inset-0 flex items-center justify-center ${isRendering ? 'cursor-wait' : 'cursor-zoom-in'}`}
-            style={{ ...hatchStyle, containerType: 'size' }}
+          <AreaDiagram
+            area={area}
+            safeXFraction={state.safeXFraction}
+            safeYFraction={state.safeYFraction}
+            contentHeight={previewHeight}
             onClick={() => { if (!isRendering) setEnlarged(true) }}
+            className={isRendering ? 'cursor-wait' : 'cursor-zoom-in'}
           >
-            {/* Canvas context — contain-fit into the stable container without distorting its aspect ratio */}
-            <div
-              className="relative"
-              style={{ aspectRatio: `${topDist} / ${ctxTotalH}`, width: `min(100cqw, calc(100cqh * ${topDist! / ctxTotalH}))` }}
-            >
-              {/* Safe-area dashed outline */}
-              <div className="absolute border border-dashed border-gray-600 pointer-events-none z-10" style={contextDrawingStyle} />
-              {/* Motor pulley dots */}
-              <div className="absolute w-2.5 h-2.5 rounded-full bg-gray-500 -translate-x-1/2 -translate-y-1/2" style={{ left: '0%', top: '0%' }} />
-              <div className="absolute w-2.5 h-2.5 rounded-full bg-gray-500 translate-x-1/2 -translate-y-1/2" style={{ right: '0%', top: '0%' }} />
-              {/* Drawing image */}
-              <img
-                src={previewUrl!}
-                alt="Render preview"
-                className={`transition-opacity duration-150 ${isRendering ? 'opacity-40' : 'opacity-100'}`}
-                style={contextDrawingStyle}
-              />
-              {/* Dimension annotations (mm) */}
-              {/* Pin to pin */}
-              <div className={`${dimLineClass} border-t`} style={{ left: 0, right: 0, top: 0 }} />
-              <DimLabel left="50%" top="2px" centerY={false}>{fmtMm(topDist!)}</DimLabel>
-              {/* Top (Y) margin */}
-              <div className={`${dimLineClass} border-l`} style={{ left: `${ctxLeftGapXPct}%`, top: 0, height: `${ctxDrawingTopPct}%` }} />
-              {/* Kept ≥60px left of centre so it never collides with the centred pin/width labels in narrow layouts */}
-              <DimLabel left={`min(${ctxLeftGapXPct}%, calc(50% - 60px))`} top={`max(${ctxDrawingTopPct / 2}%, 8px)`}>{fmtMm(ctxOffsetY)}</DimLabel>
-              {/* Side (X) margin */}
-              <div className={`${dimLineClass} border-t`} style={{ left: 0, width: `${ctxDrawingLeftPct}%`, top: `${ctxMidYPct}%` }} />
-              <DimLabel left={`${ctxLeftGapXPct}%`} top={`${ctxMidYPct}%`}>{fmtMm(ctxOffsetX)}</DimLabel>
-              {/* Drawing width — just above the drawing; slides onto its top edge rather than under the pin label when the top margin is tiny */}
-              <DimLabel left={`${ctxDrawingLeftPct + ctxDrawingWidthPct / 2}%`} top={`max(calc(${ctxDrawingTopPct}% - 9px), 25px)`}>{fmtMm(previewWidth)}</DimLabel>
-              {/* Drawing height */}
-              <div className={`${dimLineClass} border-l`} style={{ left: `${ctxRightGapXPct}%`, top: `${ctxDrawingTopPct}%`, bottom: 0 }} />
-              <DimLabel left={`${ctxRightGapXPct}%`} top={`${ctxMidYPct}%`}>{fmtMm(previewHeight)}</DimLabel>
-            </div>
+            <img
+              src={previewUrl!}
+              alt="Render preview"
+              className={`w-full h-full transition-opacity duration-150 ${isRendering ? 'opacity-40' : 'opacity-100'}`}
+            />
             {isRendering && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
                 <div className="w-8 h-8 border-2 border-gray-600 border-t-cyan-500 rounded-full animate-spin" />
               </div>
             )}
-          </div>
+          </AreaDiagram>
         ) : (
           <>
             {previewUrl && (
@@ -302,18 +326,51 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
         </div>
       )}
 
+      {/* Channel picker for multi-pass renderers */}
+      {channels && (
+        // Buttons sized by their labels, spare room shared out; on phones the swatch sits
+        // above the label so the whole row fits even on a 320 px screen
+        <div className="flex rounded-xl border border-gray-700 bg-gray-800 p-0.5 gap-0.5 sm:p-1 sm:gap-1" role="radiogroup" aria-label="Channel">
+          {[{ id: ALL_CHANNELS, label: 'All', color: null as string | null }, ...channels].map((c) => {
+            const active = c.id === channelId
+            return (
+              <button
+                key={c.id}
+                role="radio"
+                aria-checked={active}
+                onClick={() => setChannelId(c.id)}
+                className={`flex-auto flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-lg px-0 sm:px-2 py-1.5 text-[11px] leading-tight sm:text-sm transition-colors ${active ? 'bg-gray-950 text-white ring-1 ring-cyan-500' : 'text-gray-400 hover:text-gray-200'}`}
+              >
+                {c.color ? (
+                  <span className="inline-block w-3 h-3 rounded-full shrink-0" style={{ background: c.color }} />
+                ) : (
+                  <span className="inline-flex w-3 h-3 rounded-full overflow-hidden shrink-0">
+                    {channels.map((ch) => <span key={ch.id} className="flex-1" style={{ background: ch.color }} />)}
+                  </span>
+                )}
+                {c.label}
+                {run?.done.includes(c.id) && <span className="text-emerald-400" aria-label="drawn">✓</span>}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
       {/* Status row — always present to prevent layout shift */}
       <p className="text-center text-xs 2xl:text-sm text-gray-400 min-h-[1rem]">
         {isRendering
           ? (status || 'Rendering…')
-          : result
+          : emptyChannel
+          ? 'No strokes for this ink at these settings.'
+          : stats
           ? <>
+              {channels && <>{selectedChannel ? selectedChannel.label : 'All channels'} — </>}
               Total:{' '}
-              <span className="text-gray-200 font-medium">{(result.distance / 1000).toFixed(1)}m</span>
+              <span className="text-gray-200 font-medium">{(stats.distance / 1000).toFixed(1)}m</span>
               {' '}/ Draw:{' '}
-              <span className="text-gray-200 font-medium">{(result.drawDistance / 1000).toFixed(1)}m</span>
+              <span className="text-gray-200 font-medium">{(stats.drawDistance / 1000).toFixed(1)}m</span>
               {' '}/ Lifts:{' '}
-              <span className="text-gray-200 font-medium">{result.penLiftCount}</span>
+              <span className="text-gray-200 font-medium">{stats.penLiftCount}</span>
             </>
           : null}
       </p>
@@ -328,16 +385,25 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
               onChange={(e) => setShowContext(e.target.checked)}
               className="w-4 h-4 rounded accent-cyan-500 shrink-0"
             />
-            <span className="text-sm text-gray-300">Show in canvas area</span>
+            <span className="text-sm text-gray-300">Show on wall</span>
           </label>
         )}
-        <button
-          onClick={handleReset}
-          className="text-sm text-gray-400 hover:text-gray-200 transition-colors ml-auto"
-        >
-          Reset
-        </button>
+        {!locked && (
+          <button
+            onClick={handleReset}
+            className="text-sm text-gray-400 hover:text-gray-200 transition-colors ml-auto"
+          >
+            Reset
+          </button>
+        )}
       </div>
+
+      {locked && (
+        <p className="text-xs text-gray-400">
+          Settings are locked while the multicolor drawing is in progress, so every layer lines up. Abandon it from the
+          workspace to change them.
+        </p>
+      )}
 
       {/* Dynamic renderer params */}
       <div className="space-y-4">
@@ -347,7 +413,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
               <div key={idx} className="grid gap-4" style={{ gridTemplateColumns: `repeat(${param.items.length}, 1fr)` }}>
                 {param.items.map((item) => (
                   <div key={item.id} className={item.type === 'checkbox' ? 'flex items-end pb-1' : ''}>
-                    {renderLeaf(item, params, handleParamChange)}
+                    {renderLeaf(item, params, handleParamChange, locked)}
                   </div>
                 ))}
               </div>
@@ -355,7 +421,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
           }
           return (
             <div key={'id' in param ? param.id : idx}>
-              {renderLeaf(param, params, handleParamChange)}
+              {renderLeaf(param, params, handleParamChange, locked)}
             </div>
           )
         })}
@@ -395,8 +461,14 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, on
         )
       })()}
 
-      <Button onClick={handleAccept} disabled={!commandsText || isRendering}>
-        Accept
+      {mustPickChannel && (
+        <p className="text-center text-xs text-gray-400">
+          Pick a channel to draw. Each one is drawn on its own with its marker — lightest first: {channels!.map((c) => c.label).join(', ')}.
+        </p>
+      )}
+
+      <Button onClick={handleAccept} disabled={mustPickChannel || emptyChannel || !commandsText || !previewUrl || isRendering}>
+        {selectedChannel ? `Use ${selectedChannel.label} channel` : 'Use this drawing'}
       </Button>
       <Button variant="secondary" onClick={onBack}>
         Back

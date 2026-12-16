@@ -1,6 +1,6 @@
 import type { BackendState, InfillDensity, RenderResult } from '../types'
 import type { SvgState } from '../svgControl'
-import type { RasterImageState } from '../rasterControl'
+import { getRasterImageLayout, type RasterImageState } from '../rasterControl'
 
 export type RendererParamValue = number | boolean | string
 
@@ -28,6 +28,13 @@ export type RendererParam =
   | RendererParamLeaf
   | { type: 'row'; items: RendererParamLeaf[] }
 
+export interface RendererChannel {
+  id: string
+  label: string
+  /** Preview stroke color */
+  color: string
+}
+
 export interface ExecuteOpts {
   svgState?: SvgState
   imageState?: RasterImageState
@@ -43,6 +50,9 @@ export interface RendererDefinition {
   description?: string
   inputType: 'svg' | 'raster'
   params: RendererParam[]
+  /** Set for renderers that draw several passes with different markers. Ids match
+   *  RenderResult.channels; listed in drawing order. */
+  channels?: RendererChannel[]
   execute(opts: ExecuteOpts): Promise<RenderResult>
 }
 
@@ -60,12 +70,13 @@ export function computeImageBoundsMm(imageState: RasterImageState, imageData: Im
   const t = imageState.transform
   const W = imageState.width
   const H = imageState.height
+  const { widthFraction, left } = getRasterImageLayout(imageState)
   const heightMm = imageData.height * (H / imageState.naturalHeight)
   return {
     heightMm,
-    imageLeft: Math.max(0, t[4] * W),
+    imageLeft: Math.max(0, (left + t[4]) * W),
     imageTop: Math.max(0, t[5] * H),
-    imageRight: Math.min(W, (t[4] + t[0]) * W),
+    imageRight: Math.min(W, (left + t[4] + t[0] * widthFraction) * W),
     imageBottom: Math.min(heightMm, (t[5] + t[3]) * H),
   }
 }
@@ -98,12 +109,14 @@ export function listenForRendererResult(
 import { pathTracingRenderer } from './pathTracing'
 import { outlineTraceRenderer } from './outlineTrace'
 import { rasterZigZagRenderer } from './rasterZigZag'
+import { cmykZigZagRenderer } from './cmykZigZag'
 import { finiteCurveRenderer } from './finiteCurve'
 
 export const RENDERERS: RendererDefinition[] = [
   pathTracingRenderer,
   outlineTraceRenderer,
   rasterZigZagRenderer,
+  cmykZigZagRenderer,
   finiteCurveRenderer,
 ]
 

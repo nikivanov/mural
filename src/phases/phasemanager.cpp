@@ -1,25 +1,31 @@
 #include "phasemanager.h"
 #include "SD.h"
 #include "retractbeltsphase.h"
-#include "settopdistancephase.h"
+#include "selectdrawingareaphase.h"
 #include "extendtohomephase.h"
 #include "pencalibrationphase.h"
-#include "svgselectphase.h"
-#include "begindrawingphase.h"
+#include "workspacephase.h"
+#include "drawingphase.h"
+#include "runstore.h"
 #include "AsyncJson.h"
 #include "ArduinoJson.h"
 #include <stdexcept>
 
 PhaseManager::PhaseManager(Movement* movement, Pen* pen, Runner* runner, AsyncWebServer* server, Display* display) {
     retractBeltsPhase = new RetractBeltsPhase(this, movement);
-    setTopDistancePhase = new SetTopDistancePhase(this, movement, pen);
+    selectDrawingAreaPhase = new SelectDrawingAreaPhase(this, movement, pen);
     extendToHomePhase = new ExtendToHomePhase(this, movement);
     penCalibrationPhase = new PenCalibrationPhase(this, pen, movement, display);
-    svgSelectPhase = new SvgSelectPhase(this);
-    beginDrawingPhase = new BeginDrawingPhase(this, runner, server);
+    workspacePhase = new WorkspacePhase(this, movement, pen, runner);
+    drawingPhase = new DrawingPhase(this, runner);
 
     this->movement = movement;
+    this->pen = pen;
+    this->runner = runner;
     this->display = display;
+    // Commands left on the card from before a restart were drawn with a drawing area that
+    // may no longer apply, so they have to be uploaded again.
+    hasCommands = false;
     reset();
     updateFreeKb();
 }
@@ -46,9 +52,9 @@ void PhaseManager::setPhase(PhaseNames name) {
             Serial.println("RetractBelts");
             currentPhase = retractBeltsPhase;
             break;
-        case PhaseNames::SetTopDistance:
-            Serial.println("SetTopDistance");
-            currentPhase = setTopDistancePhase;
+        case PhaseNames::SelectDrawingArea:
+            Serial.println("SelectDrawingArea");
+            currentPhase = selectDrawingAreaPhase;
             break;
         case PhaseNames::ExtendToHome:
             Serial.println("ExtendToHome");
@@ -58,17 +64,37 @@ void PhaseManager::setPhase(PhaseNames name) {
             Serial.println("PenCalibration");
             currentPhase = penCalibrationPhase;
             break;
-        case PhaseNames::SvgSelect:
-            Serial.println("SvgSelect");
-            currentPhase = svgSelectPhase;
+        case PhaseNames::Workspace:
+            Serial.println("Workspace");
+            currentPhase = workspacePhase;
             break;
-        case PhaseNames::BeginDrawing:
-            Serial.println("BeginDrawing");
-            currentPhase = beginDrawingPhase;
+        case PhaseNames::Drawing:
+            Serial.println("Drawing");
+            currentPhase = drawingPhase;
             break;
         default:
             throw std::invalid_argument("Invalid Phase");
     }
+}
+
+bool PhaseManager::getHasCommands() {
+    return hasCommands;
+}
+
+void PhaseManager::setHasCommands(bool value) {
+    hasCommands = value;
+}
+
+void PhaseManager::setMarkedRect(double x, double y, double width, double height) {
+    hasMarkedRect = true;
+    markedX = x;
+    markedY = y;
+    markedWidth = width;
+    markedHeight = height;
+}
+
+void PhaseManager::clearMarkedRect() {
+    hasMarkedRect = false;
 }
 
 void PhaseManager::respondWithState(AsyncWebServerRequest *request) {
@@ -86,19 +112,44 @@ void PhaseManager::respondWithState(AsyncWebServerRequest *request) {
 
     root["phase"] = currentPhase;
     root["moving"] = moving;
+    root["startedHoming"] = startedHoming;
+    root["homed"] = movement->isHomed();
+    root["penReady"] = pen->isReady();
+    root["penDistance"] = pen->getPenDistance();
+    root["busy"] = runner->isRunning();
+    auto job = runner->getJob();
+    root["job"] = job == Runner::Drawing ? "draw" : job == Runner::Marking ? "mark" : "none";
+    root["progress"] = runner->getProgress();
+    root["hasCommands"] = hasCommands;
     root["topDistance"] = topDistance;
     root["pulleyDiameter"] = movement->getPulleyDiameter();
     root["safeWidth"] = safeWidth;
     root["safeXFraction"] = safeXFraction;
     root["safeYFraction"] = safeYFraction;
+    if (topDistance != -1) {
+        auto area = movement->getDrawingArea();
+        root["areaX"] = area.x;
+        root["areaY"] = area.y;
+        root["areaWidth"] = area.width;
+        root["areaMaxHeight"] = area.hasMaxHeight() ? area.maxHeight : -1;
+    }
+    if (hasMarkedRect) {
+        JsonObject &marked = root.createNestedObject("markedRect");
+        marked["x"] = markedX;
+        marked["y"] = markedY;
+        marked["width"] = markedWidth;
+        marked["height"] = markedHeight;
+    }
     root["homeX"] = homePosition.x;
     root["homeY"] = homePosition.y;
     root["freeKb"] = cachedFreeKb;
+    // From RAM: this is polled while Mural draws
+    RunStore::writeStateJson(root);
 
     root.printTo(*response);
     request->send(response);
 }
 
 void PhaseManager::reset() {
-    setPhase(PhaseManager::SetTopDistance);
+    setPhase(PhaseManager::SelectDrawingArea);
 }

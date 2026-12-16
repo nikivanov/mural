@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef } from 'react'
 import type { BackendState } from '../types'
-import { parseRasterImage, getRasterPreviewDataUrl, type RasterImageState } from '../rasterControl'
+import { parseRasterImage, getRasterPreviewDataUrl, getRasterRenderedHeight, getRasterImageSizeMm, type RasterImageState } from '../rasterControl'
 import { nudge, zoom, transformText, type AffineTransform } from '../svgControl'
 import { showAlert } from '../components/AlertModal'
+import { getActiveArea } from '../drawingArea'
 import { Card } from '../components/Card'
 import { Button } from '../components/Button'
 import { DPad } from '../components/DPad'
+import { AreaCanvasPreview } from '../components/AreaCanvasPreview'
 
 interface Props {
   state: BackendState
@@ -63,7 +65,7 @@ export function RasterUploadScreen({ state, initialState, onPreview, onBack }: P
       return
     }
     try {
-      const parsed = await parseRasterImage(file, state.safeWidth ?? 1000)
+      const parsed = await parseRasterImage(file, getActiveArea(state))
       setImageState(parsed)
       setTxText(transformText(parsed.transform))
     } catch (err) {
@@ -89,11 +91,13 @@ export function RasterUploadScreen({ state, initialState, onPreview, onBack }: P
 
   return (
     <Card title="Select Raster Image" subtitle="Use high-contrast images for best results">
-      {previewDataUrl && (
-        <img
+      {previewDataUrl && imageState && (
+        <AreaCanvasPreview
+          state={state}
           src={previewDataUrl}
+          drawingWidth={imageState.width}
+          drawingHeight={getRasterRenderedHeight(imageState)}
           alt="Image preview"
-          className="w-full rounded-lg border border-gray-700 object-contain max-h-56 sm:max-h-72 lg:max-h-96 2xl:max-h-[60vh]"
         />
       )}
 
@@ -105,7 +109,7 @@ export function RasterUploadScreen({ state, initialState, onPreview, onBack }: P
           <p className="text-center text-xs text-gray-400">
             {imageState.naturalWidth} × {imageState.naturalHeight}px →{' '}
             <span className="text-gray-200">
-              {imageState.width.toFixed(0)} × {imageState.height.toFixed(0)} mm
+              {getRasterImageSizeMm(imageState).width.toFixed(0)} × {getRasterImageSizeMm(imageState).height.toFixed(0)} mm
             </span>
           </p>
         </>

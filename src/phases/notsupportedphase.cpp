@@ -7,7 +7,11 @@ void NotSupportedPhase::handleUpload(AsyncWebServerRequest *request, String file
     handleNotSupported(request);
 }
 
-void NotSupportedPhase::setTopDistance(AsyncWebServerRequest *request) {
+void NotSupportedPhase::setDrawingArea(AsyncWebServerRequest *request) {
+    handleNotSupported(request);
+}
+
+void NotSupportedPhase::saveDrawingArea(AsyncWebServerRequest *request) {
     handleNotSupported(request);
 }
 
@@ -27,10 +31,6 @@ void NotSupportedPhase::setPenDistance(AsyncWebServerRequest *request) {
     handleNotSupported(request);
 }
 
-void NotSupportedPhase::resumeTopDistance(AsyncWebServerRequest *request) {
-    handleNotSupported(request);
-}
-
 void NotSupportedPhase::run(AsyncWebServerRequest *request) {
     handleNotSupported(request);
 }
@@ -40,6 +40,18 @@ void NotSupportedPhase::doneWithPhase(AsyncWebServerRequest *request) {
 }
 
 void NotSupportedPhase::estepsCalibration(AsyncWebServerRequest *request) {
+    handleNotSupported(request);
+}
+
+void NotSupportedPhase::beginSetup(AsyncWebServerRequest *request) {
+    handleNotSupported(request);
+}
+
+void NotSupportedPhase::cancelSetup(AsyncWebServerRequest *request) {
+    handleNotSupported(request);
+}
+
+void NotSupportedPhase::markCorners(AsyncWebServerRequest *request) {
     handleNotSupported(request);
 }
 

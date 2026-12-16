@@ -16,6 +16,9 @@
 #include "shiftregister.h"
 #include "portalhtml.h"
 #include "phases/phasemanager.h"
+#include "drawingareastore.h"
+#include "runstore.h"
+#include "chunkedupload.h"
 
 AsyncWebServer server(80);
 
@@ -39,6 +42,15 @@ void handleGetState(AsyncWebServerRequest *request) {
     phaseManager->respondWithState(request);
 }
 
+// Reading or writing the SD card for the UI while Mural draws or moves makes the motors stutter
+bool rejectIfBusy(AsyncWebServerRequest *request) {
+    if (runner->isRunning() || movement->isMoving()) {
+        request->send(409, "text/plain", "Mural is busy");
+        return true;
+    }
+    return false;
+}
+
 const char *HOTSPOT_SSID = "Mural";
 
 // Survives ESP.restart() but not a power cycle, so "use without WiFi" only applies to the next boot.
@@ -53,7 +65,7 @@ void setup()
     ShiftRegister::begin();
 #endif
     delay(10);
-    Serial.begin(9600);
+    Serial.begin(115200);
 
     if (!LittleFS.begin(true)) {
         Serial.println("An Error has occurred while mounting LittleFS");
@@ -64,12 +76,14 @@ void setup()
     display->showStarting();
     Serial.println("Initialized display");
 
-    initSdCardOrHalt(display);
-    Serial.println("Initialized SD card");
-
     // initialize movement right away or the motors can start creeping due to floating output
     movement = new Movement(display);
     Serial.println("Initialized steppers");
+
+    initSdCardOrHalt(display);
+    Serial.println("Initialized SD card");
+
+    RunStore::load();
 
     // Consume the flag so any later restart goes back to the normal WiFi flow
     bool hotspotMode = hotspotBootFlag == HOTSPOT_BOOT_MAGIC;
@@ -133,8 +147,26 @@ void setup()
     server.on("/command", HTTP_POST, [](AsyncWebServerRequest *request)
               { phaseManager->getCurrentPhase()->handleCommand(request); });
 
-    server.on("/setTopDistance", HTTP_POST, [](AsyncWebServerRequest *request)
-              { phaseManager->getCurrentPhase()->setTopDistance(request); });
+    server.on("/setDrawingArea", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->setDrawingArea(request); });
+
+    server.on("/saveDrawingArea", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->saveDrawingArea(request); });
+
+    server.on("/drawingAreas", HTTP_GET, [](AsyncWebServerRequest *request)
+              { request->send(200, "application/json", DrawingAreaStore::listJson()); });
+
+    server.on("/deleteDrawingArea", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (!request->hasParam("name", true)) {
+            request->send(400, "text/plain", "name is required");
+            return;
+        }
+        if (!DrawingAreaStore::remove(request->getParam("name", true)->value())) {
+            request->send(500, "text/plain", "Failed to update the SD card");
+            return;
+        }
+        request->send(200, "application/json", DrawingAreaStore::listJson());
+    });
 
     server.on("/setPulleyDiameter", HTTP_POST, [](AsyncWebServerRequest *request)
               { phaseManager->getCurrentPhase()->setPulleyDiameter(request); });
@@ -157,8 +189,14 @@ void setup()
     server.on("/run", HTTP_POST, [](AsyncWebServerRequest *request)
               { phaseManager->getCurrentPhase()->run(request); });
 
-    server.on("/resume", HTTP_POST, [](AsyncWebServerRequest *request)
-              { phaseManager->getCurrentPhase()->resumeTopDistance(request); });
+    server.on("/beginSetup", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->beginSetup(request); });
+
+    server.on("/cancelSetup", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->cancelSetup(request); });
+
+    server.on("/markCorners", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->markCorners(request); });
 
     server.on("/getState", HTTP_GET, [](AsyncWebServerRequest *request)
               { handleGetState(request); });
@@ -166,6 +204,7 @@ void setup()
     server.on(
         "/uploadCommands", HTTP_POST,
         [](AsyncWebServerRequest *request) {
+            if (ChunkedUpload::rejected(request)) return;
             handleGetState(request);
         }, 
         handleUpload
@@ -174,9 +213,70 @@ void setup()
     server.on(
         "/downloadCommands", HTTP_GET,
         [](AsyncWebServerRequest *request) {
+            if (rejectIfBusy(request)) return;
             request->send(SD, "/commands", "text/plain");
         }
     );
+
+    // Multicolor runs, see RunStore. The source image goes up in chunks like the commands.
+    server.on(
+        "/uploadRunSource", HTTP_POST,
+        [](AsyncWebServerRequest *request) {
+            if (ChunkedUpload::rejected(request)) return;
+            request->send(200, "text/plain", "OK");
+        },
+        [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+            ChunkedUpload::handle(request, RunStore::SOURCE_PATH, index, data, len, final,
+                [](AsyncWebServerRequest *request, size_t totalBytes) {
+                    if (rejectIfBusy(request)) return false;
+                    if (!RunStore::prepareSource(totalBytes)) {
+                        request->send(400, "text/plain", "Not enough space on the SD card for the image");
+                        return false;
+                    }
+                    return true;
+                },
+                nullptr);
+        }
+    );
+
+    server.on("/startRun", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (rejectIfBusy(request)) return;
+        if (!request->hasParam("meta", true) || !request->hasParam("layers", true)) {
+            request->send(400, "text/plain", "meta and layers are required");
+            return;
+        }
+        String error;
+        if (!RunStore::start(request->getParam("meta", true)->value(), request->getParam("layers", true)->value(), error)) {
+            request->send(400, "text/plain", error);
+            return;
+        }
+        phaseManager->updateFreeKb();
+        handleGetState(request);
+    });
+
+    server.on("/resumeRun", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (!RunStore::resume()) {
+            request->send(409, "text/plain", "There is no multicolor drawing to resume");
+            return;
+        }
+        handleGetState(request);
+    });
+
+    server.on("/abandonRun", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (rejectIfBusy(request)) return;
+        RunStore::abandon();
+        phaseManager->updateFreeKb();
+        handleGetState(request);
+    });
+
+    server.on("/runSource", HTTP_GET, [](AsyncWebServerRequest *request) {
+        if (rejectIfBusy(request)) return;
+        if (!SD.exists(RunStore::SOURCE_PATH)) {
+            request->send(404, "text/plain", "No multicolor drawing is saved");
+            return;
+        }
+        request->send(SD, RunStore::SOURCE_PATH, "application/octet-stream");
+    });
 
     server.onNotFound(notFound);
 

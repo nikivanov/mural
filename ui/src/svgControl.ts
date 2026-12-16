@@ -1,4 +1,6 @@
 import paper from 'paper'
+import type { DrawingArea } from './types'
+import { fitDrawing } from './drawingArea'
 
 export const RENDER_SCALE = 2
 
@@ -19,19 +21,22 @@ export const DEFAULT_TRANSFORM: AffineTransform = [1, 0, 0, 1, 0, 0]
 export interface SvgState {
   /** Parsed + normalized SVG document. Has width/height attrs set and muralTransformGroup added. */
   originalDoc: Document
-  /** Target drawing width in mm (= safeWidth from backend) */
+  /** Canvas width in mm: the drawing area's width */
   width: number
-  /** Computed height from aspect ratio */
+  /** Canvas height in mm: the SVG's height at the area width, or the area's max height if it
+   *  had to be scaled down to fit (the viewBox is then widened so the art stays centred) */
   baseHeight: number
   /** Current affine transform */
   transform: AffineTransform
+  /** The SVG as loaded, to fit it to a different drawing area later */
+  sourceText: string
 }
 
 // ---------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------
 
-export function parseSvg(svgString: string, safeWidth: number): SvgState {
+export function parseSvg(svgString: string, area: DrawingArea): SvgState {
   const doc = new DOMParser().parseFromString(svgString, 'image/svg+xml')
   const svgEl = doc.documentElement
   let w: number | undefined, h: number | undefined
@@ -53,8 +58,16 @@ export function parseSvg(svgString: string, safeWidth: number): SvgState {
 
   if (!w || !h) throw new Error('Invalid SVG: could not determine dimensions')
 
-  const baseHeight = (safeWidth / w) * h
-  svgEl.setAttribute('width', String(safeWidth))
+  const { width: fittedWidth, height: baseHeight } = fitDrawing(h / w, area)
+  const width = area.width
+  if (fittedWidth < width - 0.01) {
+    // Widen the canvas to the whole area, padding both sides, so the art can be panned
+    // across the full area width rather than just its own bounds.
+    const [vbX, vbY, vbW, vbH] = svgEl.getAttribute('viewBox')!.split(/[\s,]+/).filter(Boolean).map(parseFloat)
+    const pad = (vbW * (width / fittedWidth - 1)) / 2
+    svgEl.setAttribute('viewBox', `${vbX - pad}, ${vbY}, ${vbW + 2 * pad}, ${vbH}`)
+  }
+  svgEl.setAttribute('width', String(width))
   svgEl.setAttribute('height', String(baseHeight))
 
   // Wrap all content in a transform group
@@ -63,7 +76,12 @@ export function parseSvg(svgString: string, safeWidth: number): SvgState {
   while (svgEl.firstChild) group.appendChild(svgEl.firstChild)
   svgEl.appendChild(group)
 
-  return { originalDoc: doc, width: safeWidth, baseHeight, transform: DEFAULT_TRANSFORM }
+  return { originalDoc: doc, width, baseHeight, transform: DEFAULT_TRANSFORM, sourceText: svgString }
+}
+
+/** Fits the SVG to a different drawing area, keeping where the user moved and zoomed it. */
+export function refitSvg(state: SvgState, area: DrawingArea): SvgState {
+  return { ...parseSvg(state.sourceText, area), transform: state.transform }
 }
 
 // ---------------------------------------------------------------------------
@@ -226,8 +244,31 @@ function splitLongPaths(scope: paper.PaperScope) {
 
 /** Converts Paper.js JSON back to a canvas data URL for preview.
  *  penWidthMm: physical pen stroke width — used to set correct stroke thickness and
- *  upscale the canvas so thin strokes remain visible. Defaults to 1mm. */
-export function jsonToPreviewDataUrl(json: string, width: number, height: number, penWidthMm = 1): string {
+ *  upscale the canvas so thin strokes remain visible. Defaults to 1mm.
+ *  strokeColor: marker color, black by default. */
+export function jsonToPreviewDataUrl(json: string, width: number, height: number, penWidthMm = 1, strokeColor?: string): string {
+  return layersToPreviewDataUrl([{ json, color: strokeColor }], width, height, penWidthMm)
+}
+
+/** Like jsonToPreviewDataUrl, for several passes drawn over each other with different
+ *  markers. Each pass multiplies onto the ones below it, so overlapping inks darken the way
+ *  real ink does and each pass's white background leaves the others untouched. */
+export function channelsToPreviewDataUrl(
+  channels: { json: string; color: string }[],
+  width: number,
+  height: number,
+  penWidthMm = 1,
+): string {
+  return layersToPreviewDataUrl(channels, width, height, penWidthMm, 'multiply')
+}
+
+function layersToPreviewDataUrl(
+  layers: { json: string; color?: string }[],
+  width: number,
+  height: number,
+  penWidthMm: number,
+  blendMode?: string,
+): string {
   // Scale canvas up so that penWidthMm renders as at least 1.5px
   const scale = Math.min(3, Math.max(1, 1.5 / penWidthMm))
   const canvas = document.createElement('canvas')
@@ -241,11 +282,22 @@ export function jsonToPreviewDataUrl(json: string, width: number, height: number
   // Scale the view so the drawing fills the upscaled canvas
   scope.view.zoom = scale
   scope.view.center = new paper.Point(width / 2, height / 2)
-  scope.project.importJSON(json)
+  for (const { json, color } of layers) {
+    const before = scope.project.layers.length
+    scope.project.importJSON(json)
+    const imported = scope.project.layers.slice(before)
+    for (const layer of imported) {
+      // Override stroke width to match actual pen so ink coverage per area is correct
+      layer.getItems({ match: (item: any) => item.strokeColor != null })
+        .forEach((item: any) => {
+          item.strokeWidth = penWidthMm
+          // Recolor pen strokes only, not the background's transparent outline
+          if (color && item.strokeColor.alpha > 0) item.strokeColor = new scope.Color(color)
+        })
+      if (blendMode) (layer as any).blendMode = blendMode
+    }
+  }
   splitLongPaths(scope)
-  // Override stroke width to match actual pen so ink coverage per area is correct
-  scope.project.getItems({ match: (item: any) => item.strokeColor != null })
-    .forEach((item: any) => { item.strokeWidth = penWidthMm })
   ;(scope.view as unknown as { draw(): void }).draw()
   const dataUrl = canvas.toDataURL()
 
