@@ -5,7 +5,7 @@
 #include "runner.h"
 
 // Mural is drawing or marking corners. Only /getState is served; when the job finishes the
-// bot is back home and the phase returns to Workspace.
+// bot is parked (home, or where the drawing asked) and the phase returns to Workspace.
 class DrawingPhase : public NotSupportedPhase {
     private:
     PhaseManager* manager;

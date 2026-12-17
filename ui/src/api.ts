@@ -1,4 +1,4 @@
-import type { BackendState, DrawingArea, Rect, RunMeta, RunState } from './types'
+import type { BackendState, DrawingArea, Rect, ParkPosition, RunMeta, RunState } from './types'
 import { getSafeArea } from './drawingArea'
 
 // ---------------------------------------------------------------------------
@@ -275,9 +275,10 @@ export const postMotorCommand = (command: string): Promise<void> =>
   post<void>('/command', { command })
 
 /** Starts drawing the uploaded commands. Needs the bot homed and the pen calibrated.
+ *  park: where Mural goes once the drawing is done.
  *  layer: the multicolor run's layer these commands draw, so Mural records its progress. */
-export const run = (speed: number, layer?: string): Promise<BackendState> =>
-  post('/run', layer ? { speed: String(speed), layer } : { speed: String(speed) })
+export const run = (speed: number, park: ParkPosition, layer?: string): Promise<BackendState> =>
+  post('/run', layer ? { speed: String(speed), park, layer } : { speed: String(speed), park })
 
 /** Saves a multicolor run for the source image uploaded with uploadRunSource. layers are the
  *  channel ids in drawing order. Replaces any saved run. */

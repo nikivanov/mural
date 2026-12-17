@@ -64,6 +64,13 @@ export interface BackendState {
   run?: RunState
 }
 
+/** Where Mural parks once a drawing is done: home, or a corner or edge midpoint of the
+ *  drawing area. Sent as /run's park parameter. */
+export type ParkPosition =
+  | 'topLeft' | 'topCenter' | 'topRight'
+  | 'middleLeft' | 'home' | 'middleRight'
+  | 'bottomLeft' | 'bottomCenter' | 'bottomRight'
+
 /** What the UI saves on Mural to rebuild a multicolor drawing after a restart or reload.
  *  The firmware stores it as is. */
 export interface RunMeta {

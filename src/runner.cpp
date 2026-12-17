@@ -33,10 +33,10 @@ void Runner::initTaskProvider() {
 
     auto heightLine = openedFile.readStringUntil('\n');
     if (heightLine.charAt(0) == 'h') {
-        auto height = heightLine.substring(1, heightLine.length() - 1).toDouble();
+        drawingHeight = heightLine.substring(1, heightLine.length() - 1).toDouble();
         auto area = movement->getDrawingArea();
-        if (area.hasMaxHeight() && height > area.maxHeight + 0.5) {
-            Serial.printf("Drawing height %.1f exceeds the area's max height %.1f, it will be clamped\n", height, area.maxHeight);
+        if (area.hasMaxHeight() && drawingHeight > area.maxHeight + 0.5) {
+            Serial.printf("Drawing height %.1f exceeds the area's max height %.1f, it will be clamped\n", drawingHeight, area.maxHeight);
         }
     } else {
         Serial.println("Bad file - no height");
@@ -53,15 +53,41 @@ void Runner::initTaskProvider() {
 
     queue.clear();
     queueIx = 0;
-    auto homeCoordinates = movement->getHomeCoordinates();
-    queue.push_back(new InterpolatingMovementTask(movement, homeCoordinates, speed));
+    queue.push_back(new InterpolatingMovementTask(movement, getParkCoordinates(), speed));
 }
 
-void Runner::start(int speed, std::function<void()> onDone) {
+bool Runner::parseParkPosition(const String &value, ParkPosition &out) {
+    static const char *names[] = {"topLeft", "topCenter", "topRight",
+                                  "middleLeft", "home", "middleRight",
+                                  "bottomLeft", "bottomCenter", "bottomRight"};
+    for (int i = 0; i < 9; i++) {
+        if (value == names[i]) {
+            out = ParkPosition(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+// In safe-area coordinates. The bottom edge is the area's max height, or the drawing's
+// height if the area has none.
+Movement::Point Runner::getParkCoordinates() {
+    if (park == ParkHome) {
+        return movement->getHomeCoordinates();
+    }
+    const DrawingArea area = movement->getDrawingArea();
+    const double height = area.hasMaxHeight() ? area.maxHeight : max(0.0, drawingHeight);
+    const int col = park % 3;
+    const int row = park / 3;
+    return Movement::Point(area.x + area.width * col / 2, area.y + height * row / 2);
+}
+
+void Runner::start(int speed, ParkPosition park, std::function<void()> onDone) {
     if (!stopped) {
         throw std::invalid_argument("busy");
     }
     this->speed = speed;
+    this->park = park;
     initTaskProvider();
     onDrawingDone = onDone;
     job = Drawing;
@@ -239,6 +265,7 @@ int Runner::getProgress() {
 }
 
 void Runner::dryRun() {
+    park = ParkHome;
     initTaskProvider();
     job = Drawing;
     auto task = getNextTask();

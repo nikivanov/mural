@@ -195,6 +195,11 @@ void WorkspacePhase::run(AsyncWebServerRequest *request) {
         speed = request->getParam("speed", true)->value().toInt();
         speed = max(300, min(3000, speed));
     }
+    Runner::ParkPosition park = Runner::ParkHome;
+    if (request->hasParam("park", true) && !Runner::parseParkPosition(request->getParam("park", true)->value(), park)) {
+        request->send(400, "text/plain", "Unknown park position");
+        return;
+    }
     // Layer of the multicolor run these commands draw, if any
     const String layer = request->hasParam("layer", true) ? request->getParam("layer", true)->value() : "";
     std::function<void()> onDone = nullptr;
@@ -211,7 +216,7 @@ void WorkspacePhase::run(AsyncWebServerRequest *request) {
         onDone = [layer]() { RunStore::layerDone(layer); };
     }
     try {
-        runner->start(speed, onDone);
+        runner->start(speed, park, onDone);
     } catch (...) {
         if (layer.length() > 0) {
             RunStore::layerNotStarted(layer);

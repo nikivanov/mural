@@ -39,7 +39,7 @@ export function DrawingScreen({ state, onState }: Props) {
   return (
     <Card
       title={marking ? 'Marking Corners' : 'Drawing'}
-      subtitle={marking ? 'Mural is marking the corners and will return home.' : 'Mural will return home when the drawing is finished.'}
+      subtitle={marking ? 'Mural is marking the corners and will return home.' : 'Mural will move to its park position when the drawing is finished.'}
     >
       {marking ? (
         <div className="flex justify-center py-4">
