@@ -152,11 +152,18 @@ export interface RenderResult {
   penLiftCount: number
   /** Multi-channel renderers: one drawing per channel. The top-level distances are their totals. */
   channels?: ChannelResult[]
+  /** Renderers whose layers come from the image's colors: how many distinct colors it draws with,
+   *  before close ones were merged */
+  sourceColorCount?: number
 }
 
 /** One channel of a multi-channel render, drawn as its own job with its own marker */
 export interface ChannelResult {
   id: string
+  /** Renderers whose layers come from the image: the marker color */
+  color?: string
+  /** Renderers whose layers come from the image: the image's colors drawn in this layer (hex, no '#') */
+  members?: string[]
   commands: string[]
   svgJson: string
   distance: number

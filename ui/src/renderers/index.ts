@@ -53,7 +53,27 @@ export interface RendererDefinition {
   /** Set for renderers that draw several passes with different markers. Ids match
    *  RenderResult.channels; listed in drawing order. */
   channels?: RendererChannel[]
+  /** Set for multi-pass renderers whose channels depend on the image, e.g. one per color. The
+   *  channels come with each RenderResult, in drawing order; describeChannels names them from
+   *  their ids alone, for a run saved on Mural. */
+  dynamicChannels?: boolean
+  describeChannels?(ids: string[]): RendererChannel[]
   execute(opts: ExecuteOpts): Promise<RenderResult>
+}
+
+/** The renderer draws several passes with different markers */
+export function isMultiChannel(renderer: RendererDefinition): boolean {
+  return !!renderer.channels || !!renderer.dynamicChannels
+}
+
+/** The channels with these ids, in the order given, e.g. a run's layers. Ids the renderer doesn't
+ *  know are shown as gray. */
+export function getLayerChannels(renderer: RendererDefinition | null, ids: string[]): RendererChannel[] {
+  const described = renderer?.describeChannels?.(ids)
+  return ids.map(
+    (id, i) =>
+      renderer?.channels?.find((c) => c.id === id) ?? described?.[i] ?? { id, label: id, color: '#888888' },
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -111,10 +131,12 @@ import { outlineTraceRenderer } from './outlineTrace'
 import { rasterZigZagRenderer } from './rasterZigZag'
 import { cmykZigZagRenderer } from './cmykZigZag'
 import { finiteCurveRenderer } from './finiteCurve'
+import { svgMulticolorRenderer } from './svgMulticolor'
 
 export const RENDERERS: RendererDefinition[] = [
   pathTracingRenderer,
   outlineTraceRenderer,
+  svgMulticolorRenderer,
   rasterZigZagRenderer,
   cmykZigZagRenderer,
   finiteCurveRenderer,

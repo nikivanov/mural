@@ -1,4 +1,4 @@
-import { Command, RequestTypes, updateStatusFn } from './types';
+import { Command, InfilledPath, Placement, RequestTypes, updateStatusFn } from './types';
 import { generatePaths } from './generator';
 import { generateInfills } from './infill';
 import { optimizePaths } from './optimizer';
@@ -9,10 +9,32 @@ import { measureDistance } from './measurer';
 import paper from 'paper';
 import { flattenPaths } from './flattener';
 
-export async function renderSvgJsonToCommands(
-    request: RequestTypes.RenderSVGRequest,
+export type SvgCommandsResult = {
+    commands: string[],
+    distance: number,
+    drawDistance: number,
+    penLiftCount: number,
+    width: number,
+    height: number,
+};
+
+/** What turning paths into commands needs from a request */
+export type CommandsRequest = {
+    width: number,
+    height: number,
+    homeX: number,
+    homeY: number,
+    placement?: Placement,
+};
+
+/**
+ * Imports the request's Paper.js JSON scaled to mm and returns its paths, curves flattened, and
+ * with hidden parts cut away when flattenPaths is set.
+ */
+export function importSvgPaths(
+    request: { svgJson: string, width: number, height: number, svgWidth: number, flattenPaths: boolean },
     updateStatusFn: updateStatusFn,
-) {
+): paper.PathItem[] {
     paper.setup({width: request.width, height: request.height});
 
     updateStatusFn("Importing");
@@ -34,9 +56,15 @@ export async function renderSvgJsonToCommands(
         flattenPaths(paths, updateStatusFn);
     }
 
-    updateStatusFn("Generating infill");
-    const pathsWithInfills = generateInfills(paths, request.infillDensity);
+    return paths;
+}
 
+/** Orders the paths for drawing and turns them into commands placed in the drawing area */
+export function infilledPathsToCommands(
+    pathsWithInfills: InfilledPath[],
+    request: CommandsRequest,
+    updateStatusFn: updateStatusFn,
+): SvgCommandsResult {
     updateStatusFn("Optimizing paths");
     const optimizedPaths = optimizePaths(pathsWithInfills, request.homeX, request.homeY);
 
@@ -67,6 +95,18 @@ export async function renderSvgJsonToCommands(
         width: placed.width,
         height: placed.height,
     };
+}
+
+export async function renderSvgJsonToCommands(
+    request: RequestTypes.RenderSVGRequest,
+    updateStatusFn: updateStatusFn,
+): Promise<SvgCommandsResult> {
+    const paths = importSvgPaths(request, updateStatusFn);
+
+    updateStatusFn("Generating infill");
+    const pathsWithInfills = generateInfills(paths, request.infillDensity);
+
+    return infilledPathsToCommands(pathsWithInfills, request, updateStatusFn);
 }
 
 function stringifyCommand(cmd: Command): string {

@@ -10,15 +10,23 @@ const infillDensityToSpacingMap = new Map<Exclude<InfillDensity, 0>, number>([
 
 const infillAngle = Math.PI / 4;
 
-export function generateInfills(pathsToInfill: paper.PathItem[], infillDensity: InfillDensity): InfilledPath[] {
+/** Crosshatch lines covering the whole view, to be cut down to each shape */
+export type InfillLines = {
+    lines: paper.Path.Line[];
+    /** Shorter pieces aren't worth lowering the pen for */
+    minLength: number;
+    boundsPath: paper.Path;
+};
+
+export function buildInfillLines(infillDensity: InfillDensity): InfillLines {
     const view = paper.project.view;
     const xOffset = view.size.height * Math.tan(infillAngle);
     const lines: paper.Path.Line[] = [];
 
-    let minInfillLength = 1000;
+    let minLength = 1000;
     if (infillDensity != 0) {
         const infillSpacing = infillDensityToSpacingMap.get(infillDensity)!;
-        minInfillLength = Math.floor(infillSpacing);
+        minLength = Math.floor(infillSpacing);
         const infillXSpacing = infillSpacing * Math.sqrt(2);
         for (let currentX = -xOffset; currentX < view.size.width; currentX = currentX + infillXSpacing) {
             lines.push(new paper.Path.Line({x: currentX, y: 0}, {x: currentX + xOffset, y: view.size.height}));
@@ -26,63 +34,72 @@ export function generateInfills(pathsToInfill: paper.PathItem[], infillDensity: 
         }
     }
 
-    const boundsPath = new paper.Path.Rectangle(view.bounds);
-    
+    return { lines, minLength, boundsPath: new paper.Path.Rectangle(view.bounds) };
+}
+
+/** The closed and open subpaths that make up the shape's outline */
+export function getOutlinePaths(path: paper.PathItem): paper.Path[] {
+    if (path instanceof paper.Path) {
+        return path.firstSegment && path.lastSegment ? [path] : [];
+    } else if (path instanceof paper.CompoundPath) {
+        return unwrapCompoundPath(path).filter(p => p.firstSegment && p.lastSegment);
+    }
+    throw new Error("Path item is neither a Path or CompoundPath");
+}
+
+/** The crosshatch lines cut down to the inside of the shape */
+export function getInfillPaths(path: paper.PathItem, infill: InfillLines): paper.Path[] {
+    const { lines, minLength, boundsPath } = infill;
+    const infillPaths: paper.Path[] = [];
+
+    for (const line of lines) {
+        const intersections = [...path.getIntersections(line), ...boundsPath.getIntersections(line)].filter(i => i.point.isInside(boundsPath.bounds));
+
+        intersections.sort((a, b) => a.point.x - b.point.x);
+
+        let currentLineGroup: paper.Point[] = [];
+        function saveCurrentLineAsPath() {
+            if (currentLineGroup.length > 1) {
+                const infillLine = new paper.Path.Line(currentLineGroup[0], currentLineGroup[currentLineGroup.length - 1]);
+                if (infillLine.length > minLength) {
+                    infillPaths.push(infillLine);
+                }
+            }
+        }
+
+        for (const intersection of intersections) {
+            if (currentLineGroup.length === 0) {
+                currentLineGroup.push(intersection.point);
+            } else {
+                const previousPoint = currentLineGroup[currentLineGroup.length - 1];
+                const thisPoint = intersection.point;
+                const midPoint = getMidPoint(previousPoint, thisPoint);
+                if (path.contains(midPoint)) {
+                    currentLineGroup.push(thisPoint);
+                } else {
+                    saveCurrentLineAsPath();
+                    currentLineGroup = [thisPoint];
+                }
+            }
+        }
+        saveCurrentLineAsPath();
+    }
+
+    return infillPaths;
+}
+
+export function generateInfills(pathsToInfill: paper.PathItem[], infillDensity: InfillDensity): InfilledPath[] {
+    const infill = buildInfillLines(infillDensity);
+
     const infilledPaths = pathsToInfill.map(path => {
         if (path.fillColor && path.fillColor.toCSS(true) === '#ffffff' && !path.strokeColor) {
             return null;
         }
 
-        const outlinePaths: paper.Path[] = [];
-        
-        if (path instanceof paper.Path) {
-            if (path.firstSegment && path.lastSegment) {
-                outlinePaths.push(path);
-            }
-            
-        } else if (path instanceof paper.CompoundPath) {
-            const unwoundPaths = unwrapCompoundPath(path).filter(p => p.firstSegment && p.lastSegment);
-            outlinePaths.push(...unwoundPaths);
-        } else {
-            throw new Error("Path item is neither a Path or CompoundPath");
-        }
-
-        const infillPaths: paper.Path[] = [];
-
-        if (!path.fillColor || path.fillColor.toCSS(true) !== '#ffffff') {
-            for (const line of lines) {
-                const intersections = [...path.getIntersections(line), ...boundsPath.getIntersections(line)].filter(i => i.point.isInside(boundsPath.bounds));
-
-                intersections.sort((a, b) => a.point.x - b.point.x);
-
-                let currentLineGroup: paper.Point[] = [];
-                function saveCurrentLineAsPath() {
-                    if (currentLineGroup.length > 1) {
-                        const infillLine = new paper.Path.Line(currentLineGroup[0], currentLineGroup[currentLineGroup.length - 1]);
-                        if (infillLine.length > minInfillLength) {
-                            infillPaths.push(infillLine);
-                        }
-                    }
-                }
-
-                for (const intersection of intersections) {
-                    if (currentLineGroup.length === 0) {
-                        currentLineGroup.push(intersection.point);
-                    } else {
-                        const previousPoint = currentLineGroup[currentLineGroup.length - 1];
-                        const thisPoint = intersection.point;
-                        const midPoint = getMidPoint(previousPoint, thisPoint);
-                        if (path.contains(midPoint)) {
-                            currentLineGroup.push(thisPoint);
-                        } else {
-                            saveCurrentLineAsPath();
-                            currentLineGroup = [thisPoint];
-                        }
-                    }
-                }
-                saveCurrentLineAsPath();
-            }
-        }
+        const outlinePaths = getOutlinePaths(path);
+        const infillPaths = !path.fillColor || path.fillColor.toCSS(true) !== '#ffffff'
+            ? getInfillPaths(path, infill)
+            : [];
 
         const infilledPath: InfilledPath = {
             originalPath: path,

@@ -47,6 +47,14 @@ export namespace RequestTypes {
         placement?: Placement,
     };
 
+    /** Like RenderSVGRequest, drawn as one layer per color */
+    export type RenderSvgMulticolorRequest = Omit<RenderSVGRequest, 'type'> & {
+        type: 'renderSvgMulticolor',
+        /** Colors closer than mergeThreshold (CIE76 ΔE) share a layer; otherwise only identical ones do */
+        mergeColors: boolean,
+        mergeThreshold: number,
+    };
+
     export type VectorizeRequest = {
         type: 'vectorize',
         raster: ImageData,
