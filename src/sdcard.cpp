@@ -5,7 +5,7 @@
 #include <sd_diskio.h>
 
 namespace {
-    constexpr uint32_t SD_FREQUENCY = 20000000;
+    constexpr uint32_t SD_FREQUENCY = 4000000;
     constexpr int FORMAT_COUNTDOWN_SECONDS = 10;
 
     void haltWithNoCard(Display *display) {
