@@ -122,7 +122,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, ru
   const locked = !!run
   const [params, setParams] = useState<Record<string, RendererParamValue>>(() => {
     const defaults = defaultParams(renderer)
-    if (run) return { ...defaults, ...upgradeInfillParams(run.meta.params) }
+    if (run) return { ...defaults, ...renderer.runDefaults, ...upgradeInfillParams(run.meta.params) }
     try {
       const saved = localStorage.getItem(`muralParams_${renderer.id}`)
       if (saved) return { ...defaults, ...upgradeInfillParams(JSON.parse(saved)) }

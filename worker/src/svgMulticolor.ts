@@ -4,6 +4,7 @@ import { importSvgPaths, infilledPathsToCommands } from './toCommands';
 import { buildInfillLines, getInfillLines, getOutlinePaths } from './infill';
 import { joinInfill } from './infillStroke';
 import { renderCommandsToSvgJson } from './toSvgJson';
+import { addColorGaps, GapShape } from './colorGap';
 import { groupColors, isPaperColor, paperColorToHex } from './color';
 
 export type SvgColorChannelResult = {
@@ -46,13 +47,14 @@ function hasVisibleStroke(path: paper.PathItem): boolean {
  * in its fill color when it has no stroke (or a white one); its infill is drawn in its fill color,
  * along with the outline that joins the infill lines.
  * White is the paper and never drawn. Colors closer than the merge threshold share a layer.
+ * With a color gap, lines of different layers are kept that far apart.
  */
 export function renderSvgMulticolor(
     request: RequestTypes.RenderSvgMulticolorRequest,
     updateStatus: updateStatusFn,
 ): SvgMulticolorResult {
     const threshold = request.mergeColors ? request.mergeThreshold : null;
-    const paths = importSvgPaths(request, updateStatus);
+    const paths = importSvgPaths(request, false, updateStatus);
 
     updateStatus('Sorting colors');
     const visible = (hex: string | null) => (hex && !isPaperColor(hex, threshold) ? hex : null);
@@ -74,34 +76,47 @@ export function renderSvgMulticolor(
     }
 
     const groups = groupColors(weights, threshold);
-    const groupOf = new Map<string, string>();
-    for (const g of groups) for (const m of g.members) groupOf.set(m, g.id);
+    const layerOf = new Map<string, number>();
+    groups.forEach((g, i) => g.members.forEach((m) => layerOf.set(m, i)));
 
-    const entries = new Map<string, InfilledPath[]>(groups.map((g) => [g.id, []]));
+    const shapes = colored.map(({ path, outlines, outlineColor, infillColor }): GapShape => ({
+        path,
+        outlines,
+        infillPath: path,
+        infillOutlines: outlines,
+        filled: paperColorToHex(path.fillColor) !== null,
+        outlineLayer: outlineColor ? layerOf.get(outlineColor)! : null,
+        infillLayer: infillColor ? layerOf.get(infillColor)! : null,
+    }));
+    // Shapes that overlap can't be kept apart
+    if (request.flattenPaths && request.colorGap > 0) addColorGaps([...shapes], request.colorGap, updateStatus);
+
+    const entries: InfilledPath[][] = groups.map(() => []);
     const infill = request.infillSpacing !== null ? buildInfillLines(request.infillSpacing) : null;
-    colored.forEach((cp, i) => {
-        if (i % 50 === 0) updateStatus(`Splitting colors: ${i + 1} / ${colored.length}`);
-        const outlineGroup = cp.outlineColor ? groupOf.get(cp.outlineColor) ?? null : null;
-        const infillGroup = cp.infillColor ? groupOf.get(cp.infillColor) ?? null : null;
-        const infillLines = infill && infillGroup ? getInfillLines(cp.path, infill) : [];
-        const { strokes, plainOutlines } = joinInfill(cp.outlines, infillLines, paper.project.view.size);
+    shapes.forEach(({ path, outlines, infillPath, infillOutlines, outlineLayer, infillLayer }, i) => {
+        const status = `Splitting colors: ${i + 1} / ${shapes.length}`;
+        updateStatus(status);
+        const infillLines = infill && infillLayer !== null
+            ? getInfillLines(infillPath, infill, (percent) => updateStatus(`${status} (${percent}%)`))
+            : [];
+        const { strokes, plainOutlines } = joinInfill(infillOutlines, infillLines, paper.project.view.size);
 
-        if (outlineGroup && outlineGroup === infillGroup) {
-            entries.get(outlineGroup)!.push({ originalPath: cp.path, strokes: [...strokes, ...plainOutlines] });
+        if (outlineLayer !== null && outlineLayer === infillLayer) {
+            entries[outlineLayer].push({ originalPath: infillPath, strokes: [...strokes, ...plainOutlines] });
             return;
         }
-        if (outlineGroup) {
-            entries.get(outlineGroup)!.push({ originalPath: cp.path, strokes: cp.outlines });
+        if (outlineLayer !== null) {
+            entries[outlineLayer].push({ originalPath: path, strokes: outlines });
         }
-        if (infillGroup && strokes.length > 0) {
-            entries.get(infillGroup)!.push({ originalPath: cp.path, strokes });
+        if (infillLayer !== null && strokes.length > 0) {
+            entries[infillLayer].push({ originalPath: infillPath, strokes });
         }
     });
 
     const channels = groups.map((g, i): SvgColorChannelResult => {
         const prefix = `Color ${i + 1} / ${groups.length}: `;
         const status = (s: string) => updateStatus(prefix + s);
-        const result = infilledPathsToCommands(entries.get(g.id)!, request, status);
+        const result = infilledPathsToCommands(entries[i], request, status);
         const svgJson = renderCommandsToSvgJson(result.commands, result.width, result.height, status);
         return {
             id: g.id,

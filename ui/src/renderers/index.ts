@@ -50,6 +50,9 @@ export interface RendererDefinition {
   description?: string
   inputType: 'svg' | 'raster'
   params: RendererParam[]
+  /** For settings missing from a run that was saved before they existed, where the param's default
+   *  would draw its remaining layers differently from the drawn ones */
+  runDefaults?: Record<string, RendererParamValue>
   /** Set for renderers that draw several passes with different markers. Ids match
    *  RenderResult.channels; listed in drawing order. */
   channels?: RendererChannel[]

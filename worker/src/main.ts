@@ -184,7 +184,8 @@ function isRenderSvgMulticolorRequest(obj: any): obj is RequestTypes.RenderSvgMu
     return typeof obj === 'object' && obj !== null && obj.type === 'renderSvgMulticolor'
         && isRenderSvgRequest({ ...obj, type: 'renderSvg' })
         && typeof obj.mergeColors === 'boolean'
-        && typeof obj.mergeThreshold === 'number';
+        && typeof obj.mergeThreshold === 'number'
+        && typeof obj.colorGap === 'number' && obj.colorGap >= 0;
 }
 
 function isRenderSvgRequest(obj: any): obj is RequestTypes.RenderSVGRequest {

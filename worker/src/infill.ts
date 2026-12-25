@@ -53,13 +53,26 @@ export function getOutlinePaths(path: paper.PathItem): paper.Path[] {
     throw new Error("Path item is neither a Path or CompoundPath");
 }
 
-/** The crosshatch lines cut down to the inside of the shape */
-export function getInfillLines(path: paper.PathItem, infill: InfillLines): InfillLine[] {
+/**
+ * The crosshatch lines cut down to the inside of the shape
+ * @param onProgress called with whole percents as they change; a large shape with many holes takes a while
+ */
+export function getInfillLines(
+    path: paper.PathItem,
+    infill: InfillLines,
+    onProgress?: (percent: number) => void,
+): InfillLine[] {
     const { lines, minLength, boundsPath } = infill;
     const infillLines: InfillLine[] = [];
 
-    for (const line of lines) {
-        if (!canTouch(line, path.bounds)) continue;
+    const touching = lines.filter(line => canTouch(line, path.bounds));
+    let lastPercent = 0;
+    for (const [i, line] of touching.entries()) {
+        const percent = Math.floor((i / touching.length) * 100);
+        if (percent !== lastPercent) {
+            lastPercent = percent;
+            onProgress?.(percent);
+        }
 
         const outlineIntersections = path.getIntersections(line);
         const intersections = [...outlineIntersections, ...boundsPath.getIntersections(line)].filter(i => i.point.isInside(boundsPath.bounds));

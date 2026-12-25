@@ -51,6 +51,9 @@ export namespace RequestTypes {
         /** Colors closer than mergeThreshold (CIE76 ΔE) share a layer; otherwise only identical ones do */
         mergeColors: boolean,
         mergeThreshold: number,
+        /** Least distance between lines of different layers in mm, 0 to leave them where they are.
+         *  Only used with flattenPaths. */
+        colorGap: number,
     };
 
     export type VectorizeRequest = {

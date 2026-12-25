@@ -30,9 +30,11 @@ export type CommandsRequest = {
 /**
  * Imports the request's Paper.js JSON scaled to mm and returns its paths, curves flattened, and
  * with hidden parts cut away when flattenPaths is set.
+ * @param unfilledIsSolid whether shapes without a fill hide what's under them, see flattenPaths()
  */
 export function importSvgPaths(
     request: { svgJson: string, width: number, height: number, svgWidth: number, flattenPaths: boolean },
+    unfilledIsSolid: boolean,
     updateStatusFn: updateStatusFn,
 ): paper.PathItem[] {
     paper.setup({width: request.width, height: request.height});
@@ -53,7 +55,7 @@ export function importSvgPaths(
     paths.forEach(p => p.flatten(0.5));
 
     if (request.flattenPaths) {
-        flattenPaths(paths, updateStatusFn);
+        flattenPaths(paths, unfilledIsSolid, updateStatusFn);
     }
 
     return paths;
@@ -101,7 +103,8 @@ export async function renderSvgJsonToCommands(
     request: RequestTypes.RenderSVGRequest,
     updateStatusFn: updateStatusFn,
 ): Promise<SvgCommandsResult> {
-    const paths = importSvgPaths(request, updateStatusFn);
+    // Infill is drawn in shapes without a fill too
+    const paths = importSvgPaths(request, request.infillSpacing !== null, updateStatusFn);
 
     updateStatusFn("Generating infill");
     const pathsWithInfills = generateInfills(paths, request.infillSpacing);

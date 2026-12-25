@@ -31,6 +31,7 @@ async function execute({ svgState, params, backendState, onStatus, worker }: Exe
     flattenPaths: Boolean(params['flattenPaths'] ?? true),
     mergeColors: Boolean(params['mergeColors'] ?? true),
     mergeThreshold: Number(params['mergeThreshold'] ?? 10),
+    colorGap: Number(params['colorGap'] ?? 0),
   })
 
   return resultPromise
@@ -44,7 +45,23 @@ export const svgMulticolorRenderer: RendererDefinition = {
   params: [
     infillParams,
     // On by default: hidden parts of shapes under other colors would otherwise be drawn through them
-    { type: 'checkbox', id: 'flattenPaths', label: 'Flatten paths', default: true },
+    {
+      type: 'row',
+      items: [
+        { type: 'checkbox', id: 'flattenPaths', label: 'Flatten paths', default: true },
+        // Between pen centers, so the ink itself is closer. 0 turns it off.
+        {
+          type: 'slider',
+          id: 'colorGap',
+          label: 'Color gap (mm)',
+          min: 0,
+          max: 5,
+          step: 0.5,
+          default: 2,
+          disabledWhen: { id: 'flattenPaths', value: false },
+        },
+      ],
+    },
     {
       type: 'row',
       items: [
@@ -62,6 +79,7 @@ export const svgMulticolorRenderer: RendererDefinition = {
       ],
     },
   ],
+  runDefaults: { colorGap: 0 },
   dynamicChannels: true,
   describeChannels: describeColorChannels,
   execute,
