@@ -1,12 +1,6 @@
 import paper from 'paper';
-import { InfillDensity, InfilledPath } from './types';
-
-const infillDensityToSpacingMap = new Map<Exclude<InfillDensity, 0>, number>([
-    [1, 20],
-    [2, 15],
-    [3, 10],
-    [4, 7],
-]);
+import { InfilledPath } from './types';
+import { joinInfill } from './infillStroke';
 
 const infillAngle = Math.PI / 4;
 
@@ -18,14 +12,26 @@ export type InfillLines = {
     boundsPath: paper.Path;
 };
 
-export function buildInfillLines(infillDensity: InfillDensity): InfillLines {
+/** One end of an infill line */
+export type InfillLineEnd = {
+    point: paper.Point;
+    /** Where on the shape's outline it is, null if the line is cut off by the canvas edge */
+    location: paper.CurveLocation | null;
+};
+
+export type InfillLine = { start: InfillLineEnd; end: InfillLineEnd };
+
+/** Outlines this close to the canvas edge [mm] still count as the end of an infill line */
+const OUTLINE_TOLERANCE = 1e-3;
+
+/** @param infillSpacing distance between neighboring lines in mm, null for no lines */
+export function buildInfillLines(infillSpacing: number | null): InfillLines {
     const view = paper.project.view;
     const xOffset = view.size.height * Math.tan(infillAngle);
     const lines: paper.Path.Line[] = [];
 
     let minLength = 1000;
-    if (infillDensity != 0) {
-        const infillSpacing = infillDensityToSpacingMap.get(infillDensity)!;
+    if (infillSpacing !== null) {
         minLength = Math.floor(infillSpacing);
         const infillXSpacing = infillSpacing * Math.sqrt(2);
         for (let currentX = -xOffset; currentX < view.size.width; currentX = currentX + infillXSpacing) {
@@ -48,21 +54,30 @@ export function getOutlinePaths(path: paper.PathItem): paper.Path[] {
 }
 
 /** The crosshatch lines cut down to the inside of the shape */
-export function getInfillPaths(path: paper.PathItem, infill: InfillLines): paper.Path[] {
+export function getInfillLines(path: paper.PathItem, infill: InfillLines): InfillLine[] {
     const { lines, minLength, boundsPath } = infill;
-    const infillPaths: paper.Path[] = [];
+    const infillLines: InfillLine[] = [];
 
     for (const line of lines) {
-        const intersections = [...path.getIntersections(line), ...boundsPath.getIntersections(line)].filter(i => i.point.isInside(boundsPath.bounds));
+        if (!canTouch(line, path.bounds)) continue;
+
+        const outlineIntersections = path.getIntersections(line);
+        const intersections = [...outlineIntersections, ...boundsPath.getIntersections(line)].filter(i => i.point.isInside(boundsPath.bounds));
 
         intersections.sort((a, b) => a.point.x - b.point.x);
+
+        const toLineEnd = (point: paper.Point): InfillLineEnd => {
+            const location = outlineIntersections.find(i => i.point.getDistance(point) < OUTLINE_TOLERANCE);
+            return { point, location: location ?? null };
+        };
 
         let currentLineGroup: paper.Point[] = [];
         function saveCurrentLineAsPath() {
             if (currentLineGroup.length > 1) {
-                const infillLine = new paper.Path.Line(currentLineGroup[0], currentLineGroup[currentLineGroup.length - 1]);
-                if (infillLine.length > minLength) {
-                    infillPaths.push(infillLine);
+                const start = currentLineGroup[0];
+                const end = currentLineGroup[currentLineGroup.length - 1];
+                if (start.getDistance(end) > minLength) {
+                    infillLines.push({ start: toLineEnd(start), end: toLineEnd(end) });
                 }
             }
         }
@@ -85,11 +100,21 @@ export function getInfillPaths(path: paper.PathItem, infill: InfillLines): paper
         saveCurrentLineAsPath();
     }
 
-    return infillPaths;
+    return infillLines;
 }
 
-export function generateInfills(pathsToInfill: paper.PathItem[], infillDensity: InfillDensity): InfilledPath[] {
-    const infill = buildInfillLines(infillDensity);
+/** Whether the line comes near the rectangle, extended beyond its ends. Finding the actual intersections is much slower. */
+function canTouch(line: paper.Path.Line, { left, top, right, bottom }: paper.Rectangle): boolean {
+    const { x, y } = line.firstSegment.point;
+    const dx = line.lastSegment.point.x - x;
+    const dy = line.lastSegment.point.y - y;
+    const sides = [[left, top], [right, top], [right, bottom], [left, bottom]]
+        .map(([cornerX, cornerY]) => (dx * (cornerY - y) - dy * (cornerX - x)) / line.length);
+    return Math.min(...sides) <= OUTLINE_TOLERANCE && Math.max(...sides) >= -OUTLINE_TOLERANCE;
+}
+
+export function generateInfills(pathsToInfill: paper.PathItem[], infillSpacing: number | null): InfilledPath[] {
+    const infill = buildInfillLines(infillSpacing);
 
     const infilledPaths = pathsToInfill.map(path => {
         if (path.fillColor && path.fillColor.toCSS(true) === '#ffffff' && !path.strokeColor) {
@@ -97,14 +122,14 @@ export function generateInfills(pathsToInfill: paper.PathItem[], infillDensity: 
         }
 
         const outlinePaths = getOutlinePaths(path);
-        const infillPaths = !path.fillColor || path.fillColor.toCSS(true) !== '#ffffff'
-            ? getInfillPaths(path, infill)
+        const infillLines = !path.fillColor || path.fillColor.toCSS(true) !== '#ffffff'
+            ? getInfillLines(path, infill)
             : [];
+        const { strokes, plainOutlines } = joinInfill(outlinePaths, infillLines, paper.project.view.size);
 
         const infilledPath: InfilledPath = {
             originalPath: path,
-            infillPaths,
-            outlinePaths,
+            strokes: [...strokes, ...plainOutlines],
         };
 
         return infilledPath;

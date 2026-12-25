@@ -1,7 +1,8 @@
 import paper from 'paper';
 import { InfilledPath, RequestTypes, updateStatusFn } from './types';
 import { importSvgPaths, infilledPathsToCommands } from './toCommands';
-import { buildInfillLines, getInfillPaths, getOutlinePaths } from './infill';
+import { buildInfillLines, getInfillLines, getOutlinePaths } from './infill';
+import { joinInfill } from './infillStroke';
 import { renderCommandsToSvgJson } from './toSvgJson';
 import { groupColors, isPaperColor, paperColorToHex } from './color';
 
@@ -42,7 +43,8 @@ function hasVisibleStroke(path: paper.PathItem): boolean {
 
 /**
  * Draws the SVG as one layer per color. The outline of a shape is drawn in its stroke color, or
- * in its fill color when it has no stroke (or a white one); its infill is drawn in its fill color.
+ * in its fill color when it has no stroke (or a white one); its infill is drawn in its fill color,
+ * along with the outline that joins the infill lines.
  * White is the paper and never drawn. Colors closer than the merge threshold share a layer.
  */
 export function renderSvgMulticolor(
@@ -62,7 +64,7 @@ export function renderSvgMulticolor(
         const stroke = hasVisibleStroke(path) ? visible(paperColorToHex(path.strokeColor)) : null;
         const fill = visible(paperColorToHex(path.fillColor));
         const outlineColor = stroke ?? fill;
-        const infillColor = request.infillDensity > 0 ? fill : null;
+        const infillColor = request.infillSpacing !== null ? fill : null;
         if (!outlineColor && !infillColor) continue;
 
         const outlines = getOutlinePaths(path);
@@ -76,25 +78,23 @@ export function renderSvgMulticolor(
     for (const g of groups) for (const m of g.members) groupOf.set(m, g.id);
 
     const entries = new Map<string, InfilledPath[]>(groups.map((g) => [g.id, []]));
-    const infill = request.infillDensity > 0 ? buildInfillLines(request.infillDensity) : null;
+    const infill = request.infillSpacing !== null ? buildInfillLines(request.infillSpacing) : null;
     colored.forEach((cp, i) => {
         if (i % 50 === 0) updateStatus(`Splitting colors: ${i + 1} / ${colored.length}`);
         const outlineGroup = cp.outlineColor ? groupOf.get(cp.outlineColor) ?? null : null;
         const infillGroup = cp.infillColor ? groupOf.get(cp.infillColor) ?? null : null;
-        const infillPaths = infill && infillGroup ? getInfillPaths(cp.path, infill) : [];
+        const infillLines = infill && infillGroup ? getInfillLines(cp.path, infill) : [];
+        const { strokes, plainOutlines } = joinInfill(cp.outlines, infillLines, paper.project.view.size);
 
         if (outlineGroup && outlineGroup === infillGroup) {
-            entries.get(outlineGroup)!.push({ originalPath: cp.path, outlinePaths: cp.outlines, infillPaths });
+            entries.get(outlineGroup)!.push({ originalPath: cp.path, strokes: [...strokes, ...plainOutlines] });
             return;
         }
         if (outlineGroup) {
-            entries.get(outlineGroup)!.push({ originalPath: cp.path, outlinePaths: cp.outlines, infillPaths: [] });
+            entries.get(outlineGroup)!.push({ originalPath: cp.path, strokes: cp.outlines });
         }
-        if (infillGroup) {
-            // Without its outline in this layer, each infill line is a path of its own, so the
-            // optimizer can still order them by distance
-            const list = entries.get(infillGroup)!;
-            for (const line of infillPaths) list.push({ originalPath: cp.path, outlinePaths: [line], infillPaths: [] });
+        if (infillGroup && strokes.length > 0) {
+            entries.get(infillGroup)!.push({ originalPath: cp.path, strokes });
         }
     });
 

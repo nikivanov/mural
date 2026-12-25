@@ -5,7 +5,7 @@ import { renderRasterZigZag } from './zigzag';
 import { renderCmykZigZag } from './cmykZigzag';
 import { renderFiniteCurve } from './finiteCurve';
 import { renderSvgMulticolor } from './svgMulticolor';
-import { InfillDensities, RequestTypes } from "./types";
+import { RequestTypes } from "./types";
 
 const updateStatusFn = (status: string) => {
     self.postMessage({
@@ -220,7 +220,7 @@ function isRenderSvgRequest(obj: any): obj is RequestTypes.RenderSVGRequest {
         return false;
     }
 
-    if (!('infillDensity' in obj) || typeof obj.infillDensity !== 'number' || !InfillDensities.includes(obj.infillDensity)) {
+    if (!('infillSpacing' in obj) || (obj.infillSpacing !== null && !(typeof obj.infillSpacing === 'number' && obj.infillSpacing >= 1 && Number.isFinite(obj.infillSpacing)))) {
         return false;
     }
 

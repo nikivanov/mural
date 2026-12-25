@@ -14,13 +14,10 @@ export type HeightCommand = `h${number}`;
 export type Command = CoordinateCommand | PenUpCommand | PenDownCommand | DistanceCommand | HeightCommand;
 
 export type InfilledPath = {
-    outlinePaths: paper.Path[],
-    infillPaths: paper.Path[],
+    /** Outlines, with the infill joined into them. Each is drawn without lifting the pen. */
+    strokes: paper.Path[],
     originalPath: paper.PathItem,
 }
-
-export type InfillDensity = 0 | 1 | 2 | 3 | 4;
-export const InfillDensities: InfillDensity[] = [0, 1, 2, 3, 4];
 
 /** Where a drawing sits inside the user's drawing area (all mm). The drawing may be
  *  narrower than the area when it was scaled down to fit the area's max height. */
@@ -42,7 +39,8 @@ export namespace RequestTypes {
         svgHeight: number,
         homeX: number,
         homeY: number,
-        infillDensity: InfillDensity,
+        /** Distance between neighboring infill lines in mm, null for no infill */
+        infillSpacing: number | null,
         flattenPaths: boolean,
         placement?: Placement,
     };

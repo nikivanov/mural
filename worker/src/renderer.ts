@@ -39,7 +39,7 @@ export function renderPathsToCommands(paths: paper.Path[], width: number, height
  * Liang–Barsky clip of segment a→b against [0, width] × [0, height].
  * Returns the visible portion, or null if none of it is on the canvas.
  */
-function clipSegment(
+export function clipSegment(
     a: CoordinateCommand,
     b: CoordinateCommand,
     width: number,

@@ -142,8 +142,6 @@ export interface DrawingLayer {
   color: string
 }
 
-export type InfillDensity = 0 | 1 | 2 | 3 | 4
-
 export interface RenderResult {
   commands: string[]
   svgJson: string

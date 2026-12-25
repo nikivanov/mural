@@ -6,6 +6,7 @@ import type { RasterImageState } from '../rasterControl'
 import { jsonToPreviewDataUrl, channelsToPreviewDataUrl, getRenderedHeight } from '../svgControl'
 import { getRasterRenderedHeight } from '../rasterControl'
 import { getLayerChannels, type RendererChannel, type RendererDefinition, type RendererParamLeaf, type RendererParamValue } from '../renderers/index'
+import { upgradeInfillParams } from '../renderers/infill'
 import { useWorkerRenderer } from '../hooks/useWorkerRenderer'
 import { Card } from '../components/Card'
 import { Slider } from '../components/Slider'
@@ -121,10 +122,10 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, ru
   const locked = !!run
   const [params, setParams] = useState<Record<string, RendererParamValue>>(() => {
     const defaults = defaultParams(renderer)
-    if (run) return { ...defaults, ...run.meta.params }
+    if (run) return { ...defaults, ...upgradeInfillParams(run.meta.params) }
     try {
       const saved = localStorage.getItem(`muralParams_${renderer.id}`)
-      if (saved) return { ...defaults, ...JSON.parse(saved) }
+      if (saved) return { ...defaults, ...upgradeInfillParams(JSON.parse(saved)) }
     } catch {}
     return defaults
   })

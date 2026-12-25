@@ -1,4 +1,4 @@
-import type { BackendState, InfillDensity, RenderResult } from '../types'
+import type { BackendState, RenderResult } from '../types'
 import type { SvgState } from '../svgControl'
 import { getRasterImageLayout, type RasterImageState } from '../rasterControl'
 
@@ -99,12 +99,6 @@ export function computeImageBoundsMm(imageState: RasterImageState, imageData: Im
     imageRight: Math.min(W, (left + t[4] + t[0] * widthFraction) * W),
     imageBottom: Math.min(heightMm, (t[5] + t[3]) * H),
   }
-}
-
-export function getInfillDensity(params: Record<string, RendererParamValue>): InfillDensity {
-  const v = Number(params['infillDensity'] ?? 0)
-  if (v === 0 || v === 1 || v === 2 || v === 3 || v === 4) return v
-  throw new Error('Invalid infill density')
 }
 
 export function listenForRendererResult(

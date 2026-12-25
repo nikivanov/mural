@@ -22,7 +22,7 @@ class SpatialGrid {
 
         for (const ip of infilledPaths) {
             const entries: GridEntry[] = [];
-            for (const path of ip.outlinePaths) {
+            for (const path of ip.strokes) {
                 for (const pt of [path.firstSegment.point, path.lastSegment.point]) {
                     const entry: GridEntry = { infilledPath: ip, x: pt.x, y: pt.y };
                     const key = this.cellKey(entry.x, entry.y);
@@ -125,7 +125,7 @@ export function optimizePaths(infilledPaths: InfilledPath[], start_x: number, st
 
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const ip of infilledPaths) {
-        for (const p of ip.outlinePaths) {
+        for (const p of ip.strokes) {
             const b = p.bounds;
             if (b.x < minX) minX = b.x;
             if (b.y < minY) minY = b.y;
@@ -144,42 +144,35 @@ export function optimizePaths(infilledPaths: InfilledPath[], start_x: number, st
     while (infilledPathsCopy.length > 0) {
         const currentPoint = paths.length > 0 ? getLastPoint() : new paper.Point(start_x, start_y);
 
-        // findNearest returns null when all remaining paths have empty outlinePaths;
+        // findNearest returns null when all remaining paths have empty strokes;
         // fall back to picking the first remaining path so the outer loop can drain.
         const nearestIp = grid.findNearest(currentPoint) ?? infilledPathsCopy[0];
         const infilledPathIndex = infilledPathsCopy.indexOf(nearestIp);
-        const exactEntry = nearestIp.outlinePaths.length > 0
-            ? getClosestPath(nearestIp.outlinePaths, currentPoint, true)
+        const exactEntry = nearestIp.strokes.length > 0
+            ? getClosestPath(nearestIp.strokes, currentPoint)
             : undefined;
-        let outlinePathIndex = exactEntry?.index ?? 0;
+        let strokeIndex = exactEntry?.index ?? 0;
 
         const infilledPath = infilledPathsCopy[infilledPathIndex];
-        const outlinePathsCopy = [...infilledPath.outlinePaths];
+        const strokesCopy = [...infilledPath.strokes];
 
-        if (exactEntry?.reverse && outlinePathsCopy.length > 0) {
-            outlinePathsCopy[outlinePathIndex].reverse();
+        if (exactEntry?.reverse && strokesCopy.length > 0) {
+            strokesCopy[strokeIndex].reverse();
         }
 
-        while (outlinePathsCopy.length > 0) {
-            const currentOutlinePath = outlinePathsCopy[outlinePathIndex];
-            paths.push(currentOutlinePath);
+        while (strokesCopy.length > 0) {
+            const currentStroke = strokesCopy[strokeIndex];
+            paths.push(currentStroke);
 
-            outlinePathsCopy.splice(outlinePathIndex, 1);
+            strokesCopy.splice(strokeIndex, 1);
 
-            const nextPath = getClosestPath(outlinePathsCopy, getLastPoint(), false);
-            if (nextPath) {
-                outlinePathIndex = nextPath.index;
+            const nextStroke = getClosestPath(strokesCopy, getLastPoint());
+            if (nextStroke) {
+                strokeIndex = nextStroke.index;
+                if (nextStroke.reverse) {
+                    nextStroke.path.reverse();
+                }
             }
-        }
-
-        const infillsCopy = [...infilledPath.infillPaths];
-        while (infillsCopy.length > 0) {
-            const nextInfill = getClosestPath(infillsCopy, getLastPoint(), true);
-            if (nextInfill.reverse) {
-                nextInfill.path.reverse();
-            }
-            paths.push(nextInfill.path);
-            infillsCopy.splice(nextInfill.index, 1);
         }
 
         grid.remove(infilledPath);
@@ -189,23 +182,16 @@ export function optimizePaths(infilledPaths: InfilledPath[], start_x: number, st
     return paths;
 }
 
-function getClosestPath(paths: paper.Path[], lastPoint: paper.Point, canReverse: boolean) {
+function getClosestPath(paths: paper.Path[], lastPoint: paper.Point) {
     const pathCosts = paths.map((p, index) => {
-        const startPoint = p.firstSegment.point;
-        // cheaper to keep it squared
-        const startPointCost = startPoint.getDistance(lastPoint, true);
+        // cheaper to keep them squared
+        const startPointCost = p.firstSegment.point.getDistance(lastPoint, true);
+        const endPointCost = p.lastSegment.point.getDistance(lastPoint, true);
 
-        if (canReverse) {
-            const endPoint = p.lastSegment.point;
-            const endPointCost = endPoint.getDistance(lastPoint, true);
-
-            if (endPointCost >= startPointCost) {
-                return { path: p, cost: startPointCost, index, reverse: false };
-            } else {
-                return { path: p, cost: endPointCost, index, reverse: true };
-            }
-        } else {
+        if (endPointCost >= startPointCost) {
             return { path: p, cost: startPointCost, index, reverse: false };
+        } else {
+            return { path: p, cost: endPointCost, index, reverse: true };
         }
     });
 

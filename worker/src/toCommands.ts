@@ -104,7 +104,7 @@ export async function renderSvgJsonToCommands(
     const paths = importSvgPaths(request, updateStatusFn);
 
     updateStatusFn("Generating infill");
-    const pathsWithInfills = generateInfills(paths, request.infillDensity);
+    const pathsWithInfills = generateInfills(paths, request.infillSpacing);
 
     return infilledPathsToCommands(pathsWithInfills, request, updateStatusFn);
 }
