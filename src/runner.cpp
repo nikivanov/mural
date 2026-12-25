@@ -194,6 +194,8 @@ void Runner::finish() {
     std::function<void()> done;
     if (job == Drawing) {
         done = onDrawingDone;
+        // Replace the progress bar, Mural is parked by now
+        display->showAddress();
     }
     onDrawingDone = nullptr;
     job = None;

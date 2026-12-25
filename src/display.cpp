@@ -52,14 +52,24 @@ void Display::showHotspot() {
 
 void Display::showHotspotReady(String ipAddress) {
     ip = ipAddress;
-    String lines[] = {"SSID: Mural", "http://" + ip};
-    drawLines(lines, 2);
+    hotspotMode = true;
+    showAddress();
 }
 
 void Display::showConnected(String ipAddress) {
     ip = ipAddress;
-    String lines[] = {ip, "http://mural.local"};
-    drawLines(lines, 2);
+    hotspotMode = false;
+    showAddress();
+}
+
+void Display::showAddress() {
+    if (hotspotMode) {
+        String lines[] = {"SSID: Mural", "http://" + ip};
+        drawLines(lines, 2);
+    } else {
+        String lines[] = {ip, "http://mural.local"};
+        drawLines(lines, 2);
+    }
 }
 
 void Display::showCalibration(double x, double y) {
