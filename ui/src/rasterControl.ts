@@ -1,4 +1,4 @@
-import { type AffineTransform, DEFAULT_TRANSFORM } from './svgControl'
+import { type AffineTransform, type CenterAxis, DEFAULT_TRANSFORM, centerTransform, getCanvasGrowth } from './svgControl'
 import type { DrawingArea } from './types'
 import { fitDrawing } from './drawingArea'
 
@@ -16,6 +16,8 @@ export interface RasterImageState {
   /** Canvas height in mm: the image's height at the area width, or the area's max height
    *  if it had to be scaled down to fit. A scaled-down image is centred horizontally. */
   height: number
+  /** The drawing area's max height in mm, null = no limit */
+  maxHeight: number | null
   /** Original image pixel width */
   naturalWidth: number
   /** Original image pixel height */
@@ -40,6 +42,7 @@ export async function parseRasterImage(file: File, area: DrawingArea): Promise<R
     previewUrl,
     width,
     height,
+    maxHeight: area.maxHeight,
     naturalWidth,
     naturalHeight,
     transform: [...DEFAULT_TRANSFORM] as AffineTransform,
@@ -64,11 +67,23 @@ export function getRasterImageSizeMm(state: RasterImageState): { width: number; 
   return { width: state.width * getRasterImageLayout(state).widthFraction, height: state.height }
 }
 
+export function centerRaster(axis: CenterAxis, state: RasterImageState): AffineTransform {
+  const t = state.transform
+  const { widthFraction, left } = getRasterImageLayout(state)
+  const bounds = { x: left + t[4], y: t[5], width: t[0] * widthFraction, height: t[3] }
+  return centerTransform(axis, t, bounds, state.height, state.maxHeight)
+}
+
+/** Rows to add to a canvas of H pixels so an image that was moved past the bottom isn't cropped */
+function getExtraRows({ transform: t, maxHeight }: RasterImageState, H: number): number {
+  return Math.round(getCanvasGrowth(t, t[5] + (t[3] - 1), maxHeight) * H)
+}
+
 /** Height (mm) of the drawing canvas after the transform is applied — mirrors
- *  the canvas expansion in rasterizeImage when the image is shifted down. */
+ *  the canvas expansion in rasterizeImage when the image is moved past the bottom. */
 export function getRasterRenderedHeight(state: RasterImageState): number {
   const H = state.naturalHeight
-  const extraH = state.transform[5] > 0 ? Math.round(state.transform[5] * H) : 0
+  const extraH = getExtraRows(state, H)
   return (H + extraH) * (state.height / H)
 }
 
@@ -86,7 +101,7 @@ export async function getRasterPreviewDataUrl(state: RasterImageState): Promise<
   const t = state.transform
   const W = PREVIEW_SIZE
   const H = Math.round(W * (state.height / state.width))
-  const extraH = t[5] > 0 ? Math.round(t[5] * H) : 0
+  const extraH = getExtraRows(state, H)
   const { widthFraction, left } = getRasterImageLayout(state)
 
   const bitmap = await createImageBitmap(state.file)
@@ -113,7 +128,7 @@ export async function rasterizeImage(state: RasterImageState): Promise<ImageData
   const { widthFraction, left } = getRasterImageLayout(state)
   const W = Math.round(state.naturalWidth / widthFraction)
   const H = state.naturalHeight
-  const extraH = t[5] > 0 ? Math.round(t[5] * H) : 0
+  const extraH = getExtraRows(state, H)
 
   const bitmap = await createImageBitmap(state.file)
   const canvas = new OffscreenCanvas(W, H + extraH)

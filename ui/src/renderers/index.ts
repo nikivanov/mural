@@ -84,7 +84,7 @@ export function getLayerChannels(renderer: RendererDefinition | null, ids: strin
  * Compute where the image content actually lives within the canvas (mm),
  * accounting for any pan/zoom/crop the user applied.
  * heightMm is derived from imageData pixel height to account for canvas expansion
- * when the image is shifted down (t[5] > 0).
+ * when the image is moved past the bottom.
  */
 export function computeImageBoundsMm(imageState: RasterImageState, imageData: ImageData) {
   const t = imageState.transform

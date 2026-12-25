@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import type { BackendState } from '../types'
-import { parseRasterImage, getRasterPreviewDataUrl, getRasterRenderedHeight, getRasterImageSizeMm, type RasterImageState } from '../rasterControl'
-import { nudge, zoom, transformText, type AffineTransform } from '../svgControl'
+import { parseRasterImage, centerRaster, getRasterPreviewDataUrl, getRasterRenderedHeight, getRasterImageSizeMm, type RasterImageState } from '../rasterControl'
+import { nudge, zoom, transformText, type AffineTransform, type CenterAxis } from '../svgControl'
 import { showAlert } from '../components/AlertModal'
 import { getActiveArea } from '../drawingArea'
 import { Card } from '../components/Card'
@@ -89,6 +89,11 @@ export function RasterUploadScreen({ state, initialState, onPreview, onBack }: P
     applyTransform(zoom(dir, imageState.transform))
   }
 
+  function handleCenter(axis: CenterAxis) {
+    if (!imageState) return
+    applyTransform(centerRaster(axis, imageState))
+  }
+
   return (
     <Card title="Select Raster Image" subtitle="Use high-contrast images for best results">
       {previewDataUrl && imageState && (
@@ -104,7 +109,7 @@ export function RasterUploadScreen({ state, initialState, onPreview, onBack }: P
       {imageState && (
         <>
           <div className="flex justify-center py-1">
-            <DPad onNudge={handleNudge} onZoom={handleZoom} transformText={txText} />
+            <DPad onNudge={handleNudge} onZoom={handleZoom} onCenter={handleCenter} transformText={txText} />
           </div>
           <p className="text-center text-xs text-gray-400">
             {imageState.naturalWidth} × {imageState.naturalHeight}px →{' '}
