@@ -12,6 +12,8 @@ class Pen {
     Pen();
     void setRawValue(int rawValue);
     void setPenDistance(int value);
+    // Forgets the calibration, e.g. because the pen has to be swapped. Doesn't move the pen.
+    void clearPenDistance();
     void slowUp();
     void slowDown();
     bool isDown();

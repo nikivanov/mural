@@ -62,9 +62,8 @@ void PenCalibrationPhase::cancelSetup(AsyncWebServerRequest *request) {
         request->send(409, "text/plain", "Wait for Mural to stop moving");
         return;
     }
-    if (pen->isReady()) {
-        pen->slowUp();
-    }
+    // Even without a calibration to go back to, don't leave the pen on the wall
+    pen->slowUp();
     manager->setPhase(PhaseManager::Workspace);
     manager->respondWithState(request);
 }

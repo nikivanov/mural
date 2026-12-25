@@ -79,7 +79,11 @@ function startMockJob(job: 'draw' | 'mark', layer?: string) {
     _mockState = { ..._mockState, progress }
     if (progress >= 100) {
       clearInterval(iv)
-      if (layer) mockLayerDone(layer)
+      if (layer) {
+        mockLayerDone(layer)
+        // The marker has to be swapped after every layer
+        _mockState = { ..._mockState, penReady: false, penDistance: -1 }
+      }
       _mockState = { ..._mockState, phase: 'Workspace', busy: false, job: 'none', progress: 0 }
     }
   }, 1000)

@@ -247,7 +247,9 @@ export function WorkspaceScreen({
         </Button>
         {!botReady && (
           <p className="text-center text-xs text-gray-500">
-            Marking and drawing will set up Mural first: retract the belts, home and calibrate the pen.
+            {homed
+              ? 'Marking and drawing will calibrate the pen first.'
+              : 'Marking and drawing will set up Mural first: retract the belts, home and calibrate the pen.'}
           </p>
         )}
       </div>

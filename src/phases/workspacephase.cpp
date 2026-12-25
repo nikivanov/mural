@@ -213,7 +213,12 @@ void WorkspacePhase::run(AsyncWebServerRequest *request) {
             request->send(500, "text/plain", "Failed to save the multicolor drawing's progress to the SD card");
             return;
         }
-        onDone = [layer]() { RunStore::layerDone(layer); };
+        onDone = [this, layer]() {
+            RunStore::layerDone(layer);
+            // Every layer has its own marker, so whatever is drawn next needs the pen swapped
+            // and calibrated again. That goes for the last layer too.
+            pen->clearPenDistance();
+        };
     }
     try {
         runner->start(speed, park, onDone);

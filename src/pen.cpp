@@ -62,11 +62,13 @@ void Pen::setPenDistance(int value) {
     this->penDistance = value;
 }
 
-void Pen::slowUp() {
-    if (penDistance == -1) {
-        throw std::invalid_argument("not ready");
-    }
+void Pen::clearPenDistance() {
+    Serial.println("Pen distance cleared, the pen has to be calibrated again");
+    this->penDistance = -1;
+}
 
+// Works without a calibration, since the lifted position doesn't depend on it
+void Pen::slowUp() {
     doSlowMove(this, currentPosition, 90, slowSpeedDegPerSec);
     currentPosition = 90;
 }
