@@ -101,7 +101,8 @@ function mockPost(url: string, body: Record<string, unknown>): Promise<unknown> 
       setTimeout(() => { _mockState = { ..._mockState, phase: 'PenCalibration', homed: true, moving: false } }, 1500)
       return mockDelay(1)
     case '/setPenDistance':
-      _mockState = { ...s, phase: 'Workspace', penReady: true, penDistance: Number(body.angle) }
+      // While drawing this only fine-tunes the pen
+      _mockState = { ...s, phase: s.phase === 'Drawing' ? 'Drawing' : 'Workspace', penReady: true, penDistance: Number(body.angle) }
       return mockDelay(_mockState)
     case '/beginSetup':
       _mockState = body.penOnly === 'true'
@@ -269,6 +270,7 @@ export const extendToHome = (): Promise<number> => post<number>('/extendToHome')
 export const setServo = (angle: number): Promise<void> =>
   post<void>('/setServo', { angle: String(angle) })
 
+/** Finishes the pen calibration, or fine-tunes the lowered pen while Mural draws */
 export const setPenDistance = (angle: number): Promise<BackendState> =>
   post('/setPenDistance', { angle: String(angle) })
 

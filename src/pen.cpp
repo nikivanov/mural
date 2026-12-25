@@ -55,11 +55,31 @@ Pen::Pen()
 void Pen::setRawValue(int rawValue) {
     this->servo->write(rawValue);
     currentPosition = rawValue;
+    down = false;
 }
 
 void Pen::setPenDistance(int value) {
     Serial.println("Pen distance angle set to " + String(value));
     this->penDistance = value;
+}
+
+bool Pen::adjustPenDistance(int value) {
+    int current = penDistance;
+    // Never brings back a calibration that the main loop clears at the same moment
+    while (current != -1) {
+        if (penDistance.compare_exchange_weak(current, value)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Pen::followPenDistance() {
+    const int target = penDistance;
+    if (down && target != -1 && target != currentPosition) {
+        setRawValue(target);
+        down = true;
+    }
 }
 
 void Pen::clearPenDistance() {
@@ -71,17 +91,21 @@ void Pen::clearPenDistance() {
 void Pen::slowUp() {
     doSlowMove(this, currentPosition, 90, slowSpeedDegPerSec);
     currentPosition = 90;
+    down = false;
 }
 
 void Pen::slowDown() {
-    if (penDistance == -1) {
+    // The distance may be adjusted during the move, followPenDistance catches up with that
+    const int target = penDistance;
+    if (target == -1) {
         throw std::invalid_argument("not ready");
     }
 
-    doSlowMove(this, currentPosition, penDistance, slowSpeedDegPerSec);
-    currentPosition = penDistance;
+    doSlowMove(this, currentPosition, target, slowSpeedDegPerSec);
+    currentPosition = target;
+    down = true;
 }
 
 bool Pen::isDown() {
-    return currentPosition == penDistance;
+    return down;
 }

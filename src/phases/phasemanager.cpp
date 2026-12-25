@@ -17,7 +17,7 @@ PhaseManager::PhaseManager(Movement* movement, Pen* pen, Runner* runner, AsyncWe
     extendToHomePhase = new ExtendToHomePhase(this, movement);
     penCalibrationPhase = new PenCalibrationPhase(this, pen, movement, display);
     workspacePhase = new WorkspacePhase(this, movement, pen, runner);
-    drawingPhase = new DrawingPhase(this, runner);
+    drawingPhase = new DrawingPhase(this, runner, pen);
 
     this->movement = movement;
     this->pen = pen;
