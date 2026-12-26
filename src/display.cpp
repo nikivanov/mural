@@ -1,6 +1,7 @@
 #include "display.h"
 #include "board.h"
 #include <Adafruit_SSD1306.h>
+#include <stdexcept>
 
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 32

@@ -1,5 +1,6 @@
 #include "pen.h"
 #include "board.h"
+#include <stdexcept>
 
 bool shouldStop(int currentDegree, int targetDegree, bool positive) {
     if (positive) {

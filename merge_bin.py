@@ -8,7 +8,6 @@ Import("env")
 
 def merge_bin(source, target, env):
     board = env.BoardConfig()
-    esptool = os.path.join(env.PioPlatform().get_package_dir("tool-esptoolpy"), "esptool.py")
 
     images = [(offset, env.subst(path)) for offset, path in env.get("FLASH_EXTRA_IMAGES", [])]
     images.append((env.subst("$ESP32_APP_OFFSET"), env.subst("$BUILD_DIR/${PROGNAME}.bin")))
@@ -21,13 +20,13 @@ def merge_bin(source, target, env):
     flash_size = board.get("upload.flash_size", "4MB")
 
     cmd = [
-        '"$PYTHONEXE"', '"%s"' % esptool,
+        '"$OBJCOPY"',   # the platform points this at its esptool
         "--chip", board.get("build.mcu", "esp32"),
-        "merge_bin",
+        "merge-bin",
         "--output", '"$BUILD_DIR/firmware-merged.bin"',
-        "--flash_mode", flash_mode,
-        "--flash_freq", flash_freq,
-        "--flash_size", flash_size,
+        "--flash-mode", flash_mode,
+        "--flash-freq", flash_freq,
+        "--flash-size", flash_size,
     ]
     for offset, path in images:
         cmd += [offset, '"%s"' % path]
