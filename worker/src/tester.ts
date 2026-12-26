@@ -44,7 +44,7 @@ async function main_outlineTrace() {
                     svgHeight: height * renderScaleFactor,
                     homeX: 0,
                     homeY: 0,
-                    infillDensity: 4,
+                    infillSpacing: 7,
                     type: 'renderSvg',
                     flattenPaths: false,
                 };
@@ -141,7 +141,7 @@ async function main_pathTracer() {
                     svgHeight,
                     homeX: 0,
                     homeY: 0,
-                    infillDensity: 0,
+                    infillSpacing: null,
                     type: 'renderSvg',
                     flattenPaths: false,
                 };

@@ -7,7 +7,7 @@
 #include "display.h"
 
 class PenCalibrationPhase : public NotSupportedPhase {
-    private:
+    protected:
     PhaseManager* manager;
     Pen* pen;
     Movement* movement;
@@ -17,6 +17,7 @@ class PenCalibrationPhase : public NotSupportedPhase {
     void handleCommand(AsyncWebServerRequest *request);
     void setServo(AsyncWebServerRequest *request);
     void setPenDistance(AsyncWebServerRequest *request);
+    void cancelSetup(AsyncWebServerRequest *request);
     const char* getName();
 };
 #endif

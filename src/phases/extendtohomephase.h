@@ -10,6 +10,7 @@ class ExtendToHomePhase : public NotSupportedPhase {
     public:
     ExtendToHomePhase(PhaseManager* manager, Movement* movement);
     void extendToHome(AsyncWebServerRequest *request);
+    void cancelSetup(AsyncWebServerRequest *request);
     const char* getName();
     void loopPhase();
 };

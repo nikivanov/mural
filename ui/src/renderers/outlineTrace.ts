@@ -1,14 +1,16 @@
+import { getLocalHome, getPlacement } from '../drawingArea'
 import { rasterizeSvg, svgStringToJson, getRenderedHeight, RENDER_SCALE } from '../svgControl'
 import {
-  getInfillDensity,
   listenForRendererResult,
   type RendererDefinition,
   type ExecuteOpts,
 } from './index'
+import { getInfillSpacing, infillParams } from './infill'
 import type { RenderResult } from '../types'
 
 async function execute({ svgState, params, backendState, onStatus, worker }: ExecuteOpts): Promise<RenderResult> {
   if (!svgState) throw new Error('outlineTrace requires svgState')
+  const placement = getPlacement(backendState, svgState.width)
   // Step 1: Rasterize SVG → ImageData
   onStatus('Rasterizing')
   const raster = await rasterizeSvg(svgState)
@@ -43,9 +45,9 @@ async function execute({ svgState, params, backendState, onStatus, worker }: Exe
     height,
     svgWidth: svgState.width * RENDER_SCALE,
     svgHeight: height * RENDER_SCALE,
-    homeX: backendState.homeX ?? 0,
-    homeY: backendState.homeY ?? 0,
-    infillDensity: getInfillDensity(params),
+    ...getLocalHome(backendState, placement),
+    placement,
+    infillSpacing: getInfillSpacing(params),
     flattenPaths: false,
   })
 
@@ -58,7 +60,7 @@ export const outlineTraceRenderer: RendererDefinition = {
   description: 'Preserves stroke width',
   inputType: 'svg',
   params: [
-    { type: 'slider', id: 'infillDensity', label: 'Infill Density', min: 0, max: 4, step: 1, default: 0 },
+    infillParams,
     {
       type: 'slider',
       id: 'turdSize',

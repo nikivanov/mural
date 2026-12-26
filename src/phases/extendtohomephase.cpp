@@ -9,6 +9,15 @@ ExtendToHomePhase::ExtendToHomePhase(PhaseManager* manager, Movement* movement) 
     this->movement = movement;
 }
 
+void ExtendToHomePhase::cancelSetup(AsyncWebServerRequest *request) {
+    if (movement->hasStartedHoming()) {
+        request->send(409, "text/plain", "Mural is already moving to its home position");
+        return;
+    }
+    manager->setPhase(PhaseManager::Workspace);
+    manager->respondWithState(request);
+}
+
 const char* ExtendToHomePhase::getName() {
     return "ExtendToHome";
 }

@@ -1,16 +1,17 @@
-#ifndef SetDistancePhase_h
-#define SetDistancePhase_h
+#ifndef SelectDrawingAreaPhase_h
+#define SelectDrawingAreaPhase_h
 #include "commandhandlingphase.h"
 #include "phasemanager.h"
 #include "movement.h"
-class SetTopDistancePhase : public CommandHandlingPhase {
+class SelectDrawingAreaPhase : public CommandHandlingPhase {
     private:
     PhaseManager* manager;
     Movement* movement;
     Pen* pen;
     public:
-    SetTopDistancePhase(PhaseManager* manager, Movement* movement, Pen* pen);
-    void setTopDistance(AsyncWebServerRequest *request);
+    SelectDrawingAreaPhase(PhaseManager* manager, Movement* movement, Pen* pen);
+    void setDrawingArea(AsyncWebServerRequest *request);
+    void saveDrawingArea(AsyncWebServerRequest *request);
     void setPulleyDiameter(AsyncWebServerRequest *request);
     void setServo(AsyncWebServerRequest *request);
     void estepsCalibration(AsyncWebServerRequest *request);

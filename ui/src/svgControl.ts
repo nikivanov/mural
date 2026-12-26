@@ -1,4 +1,6 @@
 import paper from 'paper'
+import type { DrawingArea, Rect } from './types'
+import { fitDrawing } from './drawingArea'
 
 export const RENDER_SCALE = 2
 
@@ -19,19 +21,26 @@ export const DEFAULT_TRANSFORM: AffineTransform = [1, 0, 0, 1, 0, 0]
 export interface SvgState {
   /** Parsed + normalized SVG document. Has width/height attrs set and muralTransformGroup added. */
   originalDoc: Document
-  /** Target drawing width in mm (= safeWidth from backend) */
+  /** Canvas width in mm: the drawing area's width */
   width: number
-  /** Computed height from aspect ratio */
+  /** Canvas height in mm: the SVG's height at the area width, or the area's max height if it
+   *  had to be scaled down to fit (the viewBox is then widened so the art stays centred) */
   baseHeight: number
+  /** The drawing area's max height in mm, null = no limit */
+  maxHeight: number | null
+  /** Bounds of the visible artwork, in viewBox units, before the transform */
+  content: Rect
   /** Current affine transform */
   transform: AffineTransform
+  /** The SVG as loaded, to fit it to a different drawing area later */
+  sourceText: string
 }
 
 // ---------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------
 
-export function parseSvg(svgString: string, safeWidth: number): SvgState {
+export function parseSvg(svgString: string, area: DrawingArea): SvgState {
   const doc = new DOMParser().parseFromString(svgString, 'image/svg+xml')
   const svgEl = doc.documentElement
   let w: number | undefined, h: number | undefined
@@ -53,8 +62,16 @@ export function parseSvg(svgString: string, safeWidth: number): SvgState {
 
   if (!w || !h) throw new Error('Invalid SVG: could not determine dimensions')
 
-  const baseHeight = (safeWidth / w) * h
-  svgEl.setAttribute('width', String(safeWidth))
+  const { width: fittedWidth, height: baseHeight } = fitDrawing(h / w, area)
+  const width = area.width
+  if (fittedWidth < width - 0.01) {
+    // Widen the canvas to the whole area, padding both sides, so the art can be panned
+    // across the full area width rather than just its own bounds.
+    const [vbX, vbY, vbW, vbH] = svgEl.getAttribute('viewBox')!.split(/[\s,]+/).filter(Boolean).map(parseFloat)
+    const pad = (vbW * (width / fittedWidth - 1)) / 2
+    svgEl.setAttribute('viewBox', `${vbX - pad}, ${vbY}, ${vbW + 2 * pad}, ${vbH}`)
+  }
+  svgEl.setAttribute('width', String(width))
   svgEl.setAttribute('height', String(baseHeight))
 
   // Wrap all content in a transform group
@@ -63,7 +80,77 @@ export function parseSvg(svgString: string, safeWidth: number): SvgState {
   while (svgEl.firstChild) group.appendChild(svgEl.firstChild)
   svgEl.appendChild(group)
 
-  return { originalDoc: doc, width: safeWidth, baseHeight, transform: DEFAULT_TRANSFORM }
+  return {
+    originalDoc: doc,
+    width,
+    baseHeight,
+    maxHeight: area.maxHeight,
+    content: measureContent(svgEl),
+    transform: DEFAULT_TRANSFORM,
+    sourceText: svgString,
+  }
+}
+
+function getViewBox(svgEl: Element): Rect {
+  const [x, y, width, height] = svgEl.getAttribute('viewBox')!.split(/[\s,]+/).filter(Boolean).map(parseFloat)
+  return { x, y, width, height }
+}
+
+/** Bounds of the artwork inside the transform group, strokes included and limited to the page.
+ *  An SVG without any measurable artwork counts as filling the page. */
+function measureContent(svgEl: Element): Rect {
+  const page = getViewBox(svgEl)
+  // Only an SVG that's in the page can be measured. The shadow root keeps its styles to itself.
+  const host = document.createElement('div')
+  host.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden'
+  document.body.appendChild(host)
+  try {
+    const svg = document.importNode(svgEl, true)
+    host.attachShadow({ mode: 'open' }).appendChild(svg)
+    const group = svg.querySelector<SVGGElement>(`#${TRANSFORM_GROUP_ID}`)!
+    const box = group.getBBox()
+
+    // getBBox leaves out strokes: widen by each stroked shape's own line width
+    let left = box.x
+    let top = box.y
+    let right = box.x + box.width
+    let bottom = box.y + box.height
+    const groupMatrix = group.getCTM()
+    for (const el of group.querySelectorAll('*')) {
+      if (!(el instanceof SVGGeometryElement)) continue
+      const style = getComputedStyle(el)
+      const matrix = el.getCTM()
+      if (style.stroke === 'none' || !matrix || !groupMatrix) continue
+      const m = groupMatrix.inverse().multiply(matrix)
+      const pad = (parseFloat(style.strokeWidth) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c))) / 2 || 0
+      const b = el.getBBox()
+      const corners = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]]
+        .map(([x, y]) => new DOMPoint(x, y).matrixTransform(m))
+      const xs = corners.map((c) => c.x)
+      const ys = corners.map((c) => c.y)
+      // The corners of a rotated shape's box can lie outside the artwork, hence the outer limits
+      left = Math.min(left, Math.max(box.x, Math.min(...xs)) - pad)
+      top = Math.min(top, Math.max(box.y, Math.min(...ys)) - pad)
+      right = Math.max(right, Math.min(box.x + box.width, Math.max(...xs)) + pad)
+      bottom = Math.max(bottom, Math.min(box.y + box.height, Math.max(...ys)) + pad)
+    }
+
+    const x = Math.max(page.x, left)
+    const y = Math.max(page.y, top)
+    const width = Math.min(page.x + page.width, right) - x
+    const height = Math.min(page.y + page.height, bottom) - y
+    const empty = box.width === 0 && box.height === 0
+    return !empty && width > 0 && height > 0 ? { x, y, width, height } : page
+  } catch {
+    return page
+  } finally {
+    host.remove()
+  }
+}
+
+/** Fits the SVG to a different drawing area, keeping where the user moved and zoomed it. */
+export function refitSvg(state: SvgState, area: DrawingArea): SvgState {
+  return { ...parseSvg(state.sourceText, area), transform: state.transform }
 }
 
 // ---------------------------------------------------------------------------
@@ -100,6 +187,42 @@ export function zoom(
   return n
 }
 
+export type CenterAxis = 'horizontal' | 'vertical' | 'both'
+
+/** The transform that puts the image in the middle of the drawing area, keeping its zoom.
+ *  `bounds` is where the image is now, as fractions of the canvas width and base height.
+ *  Without a max height the area has no middle, so the canvas' own height is used. */
+export function centerTransform(
+  axis: CenterAxis,
+  t: AffineTransform,
+  bounds: Rect,
+  baseHeight: number,
+  maxHeight: number | null,
+): AffineTransform {
+  const n = [...t] as AffineTransform
+  if (axis !== 'vertical') n[4] += 0.5 - (bounds.x + bounds.width / 2)
+  if (axis !== 'horizontal') {
+    const middle = (maxHeight ?? baseHeight) / baseHeight / 2
+    n[5] += middle - (bounds.y + bounds.height / 2)
+  }
+  return n
+}
+
+export function centerSvg(axis: CenterAxis, state: SvgState): AffineTransform {
+  return centerTransform(axis, state.transform, getContentBounds(state), state.baseHeight, state.maxHeight)
+}
+
+/** How far the canvas has to grow at the bottom, as a fraction of its base height, so an image
+ *  that was moved down isn't cropped. `overflow` is how far the image's bottom edge
+ *  is below the base canvas, in the same unit.
+ *  With a max height, a zoomed-in image may also use the rest of the area. */
+export function getCanvasGrowth(t: AffineTransform, overflow: number, maxHeight: number | null): number {
+  const needed = Math.max(0, overflow)
+  // Ignore rounding errors, so an image that fits exactly doesn't grow the canvas
+  if (needed < 1e-6) return 0
+  return maxHeight === null ? Math.min(needed, Math.max(0, t[5])) : needed
+}
+
 export function transformText(t: AffineTransform): string {
   const fix = (n: number) => +(n.toFixed(2))
   return `(${fix(t[4] * 100)}, ${fix(t[5] * 100)}) ${fix(t[0])}x`
@@ -109,31 +232,43 @@ export function transformText(t: AffineTransform): string {
 // Rendering helpers
 // ---------------------------------------------------------------------------
 
-/** Height (mm) of the drawing canvas after the transform is applied — shifting
- *  down (t[5] > 0) extends the canvas so the moved content isn't cropped. */
+/** Where the transformed artwork is, as fractions of the canvas width and base height */
+function getContentBounds({ originalDoc, content, transform: t }: SvgState): Rect {
+  const vb = getViewBox(originalDoc.documentElement)
+  return {
+    x: (t[0] * content.x - vb.x) / vb.width + t[4],
+    y: (t[3] * content.y - vb.y) / vb.height + t[5],
+    width: (t[0] * content.width) / vb.width,
+    height: (t[3] * content.height) / vb.height,
+  }
+}
+
+function getSvgCanvasGrowth(state: SvgState): number {
+  const { y, height } = getContentBounds(state)
+  return getCanvasGrowth(state.transform, y + height - 1, state.maxHeight)
+}
+
+/** Height (mm) of the drawing canvas after the transform is applied — it grows
+ *  when the artwork is moved past the bottom, so it isn't cropped. */
 export function getRenderedHeight(state: SvgState): number {
-  return state.baseHeight * (1 + Math.max(0, state.transform[5]))
+  return state.baseHeight * (1 + getSvgCanvasGrowth(state))
 }
 
 function makeTransformedDoc(state: SvgState): { doc: Document; renderedHeight: number } {
   const clone = state.originalDoc.cloneNode(true) as Document
   const svgEl = clone.documentElement
-  const vb = svgEl.getAttribute('viewBox')!.split(/[\s,]+/).filter(Boolean)
-  const vbW = parseFloat(vb[2])
-  const vbH = parseFloat(vb[3])
+  const vb = getViewBox(svgEl)
 
   const scaled = [...state.transform] as AffineTransform
-  scaled[4] = scaled[4] * vbW
+  scaled[4] = scaled[4] * vb.width
+  scaled[5] = scaled[5] * vb.height
 
   const renderedHeight = getRenderedHeight(state)
 
-  if (scaled[5] > 0) {
+  const growth = getSvgCanvasGrowth(state)
+  if (growth > 0) {
     svgEl.setAttribute('height', String(renderedHeight))
-    scaled[5] = scaled[5] * vbH
-    const newVbH = vbH + scaled[5]
-    svgEl.setAttribute('viewBox', `${vb[0]}, ${vb[1]}, ${vb[2]}, ${newVbH}`)
-  } else {
-    scaled[5] = scaled[5] * vbH
+    svgEl.setAttribute('viewBox', `${vb.x}, ${vb.y}, ${vb.width}, ${vb.height * (1 + growth)}`)
   }
 
   const group = clone.getElementById(TRANSFORM_GROUP_ID)!
@@ -226,8 +361,31 @@ function splitLongPaths(scope: paper.PaperScope) {
 
 /** Converts Paper.js JSON back to a canvas data URL for preview.
  *  penWidthMm: physical pen stroke width — used to set correct stroke thickness and
- *  upscale the canvas so thin strokes remain visible. Defaults to 1mm. */
-export function jsonToPreviewDataUrl(json: string, width: number, height: number, penWidthMm = 1): string {
+ *  upscale the canvas so thin strokes remain visible. Defaults to 1mm.
+ *  strokeColor: marker color, black by default. */
+export function jsonToPreviewDataUrl(json: string, width: number, height: number, penWidthMm = 1, strokeColor?: string): string {
+  return layersToPreviewDataUrl([{ json, color: strokeColor }], width, height, penWidthMm)
+}
+
+/** Like jsonToPreviewDataUrl, for several passes drawn over each other with different
+ *  markers. Each pass multiplies onto the ones below it, so overlapping inks darken the way
+ *  real ink does and each pass's white background leaves the others untouched. */
+export function channelsToPreviewDataUrl(
+  channels: { json: string; color: string }[],
+  width: number,
+  height: number,
+  penWidthMm = 1,
+): string {
+  return layersToPreviewDataUrl(channels, width, height, penWidthMm, 'multiply')
+}
+
+function layersToPreviewDataUrl(
+  layers: { json: string; color?: string }[],
+  width: number,
+  height: number,
+  penWidthMm: number,
+  blendMode?: string,
+): string {
   // Scale canvas up so that penWidthMm renders as at least 1.5px
   const scale = Math.min(3, Math.max(1, 1.5 / penWidthMm))
   const canvas = document.createElement('canvas')
@@ -241,11 +399,22 @@ export function jsonToPreviewDataUrl(json: string, width: number, height: number
   // Scale the view so the drawing fills the upscaled canvas
   scope.view.zoom = scale
   scope.view.center = new paper.Point(width / 2, height / 2)
-  scope.project.importJSON(json)
+  for (const { json, color } of layers) {
+    const before = scope.project.layers.length
+    scope.project.importJSON(json)
+    const imported = scope.project.layers.slice(before)
+    for (const layer of imported) {
+      // Override stroke width to match actual pen so ink coverage per area is correct
+      layer.getItems({ match: (item: any) => item.strokeColor != null })
+        .forEach((item: any) => {
+          item.strokeWidth = penWidthMm
+          // Recolor pen strokes only, not the background's transparent outline
+          if (color && item.strokeColor.alpha > 0) item.strokeColor = new scope.Color(color)
+        })
+      if (blendMode) (layer as any).blendMode = blendMode
+    }
+  }
   splitLongPaths(scope)
-  // Override stroke width to match actual pen so ink coverage per area is correct
-  scope.project.getItems({ match: (item: any) => item.strokeColor != null })
-    .forEach((item: any) => { item.strokeWidth = penWidthMm })
   ;(scope.view as unknown as { draw(): void }).draw()
   const dataUrl = canvas.toDataURL()
 

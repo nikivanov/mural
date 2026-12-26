@@ -52,7 +52,19 @@ void PenCalibrationPhase::setPenDistance(AsyncWebServerRequest *request) {
     int angle = p->value().toInt();
     pen->setPenDistance(angle);
     pen->slowUp();
-    manager->setPhase(PhaseManager::BeginDrawing);
+    manager->setPhase(PhaseManager::Workspace);
+    manager->respondWithState(request);
+}
+
+// Keeps the previous calibration, if there is one
+void PenCalibrationPhase::cancelSetup(AsyncWebServerRequest *request) {
+    if (movement->isMoving()) {
+        request->send(409, "text/plain", "Wait for Mural to stop moving");
+        return;
+    }
+    // Even without a calibration to go back to, don't leave the pen on the wall
+    pen->slowUp();
+    manager->setPhase(PhaseManager::Workspace);
     manager->respondWithState(request);
 }
 

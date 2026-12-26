@@ -1,13 +1,15 @@
+import { getLocalHome, getPlacement } from '../drawingArea'
 import { svgStringToJson, getTransformedSvgString, getRenderedHeight } from '../svgControl'
 import {
-  getInfillDensity,
   listenForRendererResult,
   type RendererDefinition,
   type ExecuteOpts,
 } from './index'
+import { getInfillSpacing, infillParams } from './infill'
 
 async function execute({ svgState, params, backendState, onStatus, worker }: ExecuteOpts) {
   if (!svgState) throw new Error('pathTracing requires svgState')
+  const placement = getPlacement(backendState, svgState.width)
   const svgString = getTransformedSvgString(svgState)
   onStatus('Preparing SVG')
   const svgJson = svgStringToJson(svgString)
@@ -22,9 +24,9 @@ async function execute({ svgState, params, backendState, onStatus, worker }: Exe
     height,
     svgWidth: svgState.width,
     svgHeight: height,
-    homeX: backendState.homeX ?? 0,
-    homeY: backendState.homeY ?? 0,
-    infillDensity: getInfillDensity(params),
+    ...getLocalHome(backendState, placement),
+    placement,
+    infillSpacing: getInfillSpacing(params),
     flattenPaths: Boolean(params['flattenPaths']),
   })
 
@@ -37,7 +39,7 @@ export const pathTracingRenderer: RendererDefinition = {
   description: 'Works well for most drawings',
   inputType: 'svg',
   params: [
-    { type: 'slider', id: 'infillDensity', label: 'Infill Density', min: 0, max: 4, step: 1, default: 0 },
+    infillParams,
     { type: 'checkbox', id: 'flattenPaths', label: 'Flatten paths', default: false },
   ],
   execute,

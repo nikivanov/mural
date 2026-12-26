@@ -10,6 +10,13 @@ void RetractBeltsPhase::doneWithPhase(AsyncWebServerRequest *request) {
     manager->respondWithState(request);
 }
 
+void RetractBeltsPhase::cancelSetup(AsyncWebServerRequest *request) {
+    movement->leftStepper(0);
+    movement->rightStepper(0);
+    manager->setPhase(PhaseManager::Workspace);
+    manager->respondWithState(request);
+}
+
 const char* RetractBeltsPhase::getName() {
     return "RetractBelts";
 }

@@ -14,13 +14,20 @@ export type HeightCommand = `h${number}`;
 export type Command = CoordinateCommand | PenUpCommand | PenDownCommand | DistanceCommand | HeightCommand;
 
 export type InfilledPath = {
-    outlinePaths: paper.Path[],
-    infillPaths: paper.Path[],
+    /** Outlines, with the infill joined into them. Each is drawn without lifting the pen. */
+    strokes: paper.Path[],
     originalPath: paper.PathItem,
 }
 
-export type InfillDensity = 0 | 1 | 2 | 3 | 4;
-export const InfillDensities: InfillDensity[] = [0, 1, 2, 3, 4];
+/** Where a drawing sits inside the user's drawing area (all mm). The drawing may be
+ *  narrower than the area when it was scaled down to fit the area's max height. */
+export type Placement = {
+    /** Horizontal shift from drawing coordinates to drawing-area coordinates. */
+    offsetX: number,
+    areaWidth: number,
+    /** null = the drawing's own height decides. */
+    maxHeight: number | null,
+};
 
 export namespace RequestTypes {
     export type RenderSVGRequest = {
@@ -32,8 +39,21 @@ export namespace RequestTypes {
         svgHeight: number,
         homeX: number,
         homeY: number,
-        infillDensity: InfillDensity,
+        /** Distance between neighboring infill lines in mm, null for no infill */
+        infillSpacing: number | null,
         flattenPaths: boolean,
+        placement?: Placement,
+    };
+
+    /** Like RenderSVGRequest, drawn as one layer per color */
+    export type RenderSvgMulticolorRequest = Omit<RenderSVGRequest, 'type'> & {
+        type: 'renderSvgMulticolor',
+        /** Colors closer than mergeThreshold (CIE76 ΔE) share a layer; otherwise only identical ones do */
+        mergeColors: boolean,
+        mergeThreshold: number,
+        /** Least distance between lines of different layers in mm, 0 to leave them where they are.
+         *  Only used with flattenPaths. */
+        colorGap: number,
     };
 
     export type VectorizeRequest = {
@@ -65,6 +85,33 @@ export namespace RequestTypes {
         imageTop: number,
         imageRight: number,
         imageBottom: number,
+        placement?: Placement,
+    }
+
+    export type RenderCmykZigZagRequest = {
+        type: 'renderCmykZigZag',
+        imageData: ImageData,
+        widthMm: number,
+        heightMm: number,
+        homeX: number,
+        homeY: number,
+        lineSpacing: number,
+        amplitude: number,
+        brightness: number,
+        contrast: number,
+        blackPoint: number,
+        whitePoint: number,
+        gamma: number,
+        /** Rotates all four channels' scan lines together (degrees) */
+        angleOffset: number,
+        /** Pen lifts where a channel's darkness (0..1) is below this */
+        liftBelow: number,
+        continuousPath: boolean,
+        imageLeft: number,
+        imageTop: number,
+        imageRight: number,
+        imageBottom: number,
+        placement?: Placement,
     }
 
     export type RenderFiniteCurveRequest = {
@@ -80,5 +127,6 @@ export namespace RequestTypes {
         /** 0..255, matches the engine's internal raw scale */
         whiteCutoff: number,
         invert: boolean,
+        placement?: Placement,
     }
 }
