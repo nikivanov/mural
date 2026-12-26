@@ -15,6 +15,7 @@ class PhaseManager {
     Phase* penCalibrationPhase;
     Phase* workspacePhase;
     Phase* drawingPhase;
+    Phase* penSwapPhase;
     Movement* movement;
     Pen* pen;
     Runner* runner;
@@ -25,7 +26,7 @@ class PhaseManager {
     bool hasMarkedRect = false;
     double markedX, markedY, markedWidth, markedHeight;
     public:
-    enum PhaseNames {RetractBelts, SelectDrawingArea, ExtendToHome, PenCalibration, Workspace, Drawing};
+    enum PhaseNames {RetractBelts, SelectDrawingArea, ExtendToHome, PenCalibration, Workspace, Drawing, PenSwap};
     PhaseManager(Movement* movement, Pen* pen, Runner* runner, AsyncWebServer* server, Display* display);
     Phase* getCurrentPhase();
     void setPhase(PhaseNames name);

@@ -200,6 +200,22 @@ void WorkspacePhase::run(AsyncWebServerRequest *request) {
         request->send(400, "text/plain", "Unknown park position");
         return;
     }
+    PenSwapInterval swapInterval;
+    const String swapMode = request->hasParam("penSwap", true) ? request->getParam("penSwap", true)->value() : "off";
+    if (swapMode != "off") {
+        if (swapMode == "distance") {
+            swapInterval.mode = PenSwapInterval::Distance;
+        } else if (swapMode == "time") {
+            swapInterval.mode = PenSwapInterval::Time;
+        } else {
+            request->send(400, "text/plain", "Unknown pen swap mode");
+            return;
+        }
+        if (!doubleParam(request, "penSwapEvery", swapInterval.every) || !(swapInterval.every > 0)) {
+            request->send(400, "text/plain", "The pen swap interval must be more than 0");
+            return;
+        }
+    }
     // Layer of the multicolor run these commands draw, if any
     const String layer = request->hasParam("layer", true) ? request->getParam("layer", true)->value() : "";
     std::function<void()> onDone = nullptr;
@@ -221,7 +237,7 @@ void WorkspacePhase::run(AsyncWebServerRequest *request) {
         };
     }
     try {
-        runner->start(speed, park, onDone);
+        runner->start(speed, park, swapInterval, onDone);
     } catch (...) {
         if (layer.length() > 0) {
             RunStore::layerNotStarted(layer);

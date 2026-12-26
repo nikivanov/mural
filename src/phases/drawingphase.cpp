@@ -1,8 +1,5 @@
 #include "drawingphase.h"
 
-// The range the calibration screen offers
-constexpr int MAX_PEN_DISTANCE = 70;
-
 DrawingPhase::DrawingPhase(PhaseManager* manager, Runner* runner, Pen* pen) {
     this->manager = manager;
     this->runner = runner;
@@ -23,6 +20,14 @@ void DrawingPhase::setPenDistance(AsyncWebServerRequest *request) {
     manager->respondWithState(request);
 }
 
+void DrawingPhase::swapPen(AsyncWebServerRequest *request) {
+    if (!runner->requestPenSwap()) {
+        request->send(409, "text/plain", "The pen can't be swapped right now");
+        return;
+    }
+    manager->respondWithState(request);
+}
+
 const char* DrawingPhase::getName() {
     return "Drawing";
 }
@@ -30,6 +35,10 @@ const char* DrawingPhase::getName() {
 void DrawingPhase::loopPhase() {
     if (!runner->isRunning()) {
         manager->setPhase(PhaseManager::Workspace);
+        return;
+    }
+    if (runner->isWaitingForPenSwap()) {
+        manager->setPhase(PhaseManager::PenSwap);
         return;
     }
     pen->followPenDistance();

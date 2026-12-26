@@ -3,6 +3,8 @@
 #include <ESP32Servo.h>
 #include <atomic>
 const int RETRACT_DISTANCE = 20;
+// The range the calibration screen offers
+constexpr int MAX_PEN_DISTANCE = 70;
 class Pen {
     private:
     Servo *servo;

@@ -50,6 +50,8 @@ void Runner::initTaskProvider() {
     progress = -1; // so 0% appears right away
     loggedClamp = false;
     startPosition = movement->getCoordinates();
+    targetPosition = startPosition;
+    resetPenSwap();
 
     queue.clear();
     queueIx = 0;
@@ -82,12 +84,13 @@ Movement::Point Runner::getParkCoordinates() {
     return Movement::Point(area.x + area.width * col / 2, area.y + height * row / 2);
 }
 
-void Runner::start(int speed, ParkPosition park, std::function<void()> onDone) {
+void Runner::start(int speed, ParkPosition park, PenSwapInterval swapInterval, std::function<void()> onDone) {
     if (!stopped) {
         throw std::invalid_argument("busy");
     }
     this->speed = speed;
     this->park = park;
+    this->swapInterval = swapInterval;
     initTaskProvider();
     onDrawingDone = onDone;
     job = Drawing;
@@ -105,6 +108,8 @@ void Runner::startMarks(MarkRect rect, double armLength) {
         throw std::invalid_argument("busy");
     }
     speed = printSpeedSteps;
+    swapInterval = PenSwapInterval();
+    resetPenSwap();
 
     const DrawingArea area = movement->getDrawingArea();
     const double left = area.x + rect.x;
@@ -170,6 +175,10 @@ Task *Runner::getNextFileTask() {
 
 Task *Runner::getNextTask()
 {
+    if (swapQueueIx < swapQueue.size()) {
+        return swapQueue[swapQueueIx++];
+    }
+
     if (job == Drawing && openedFile && openedFile.available())
     {
         return getNextFileTask();
@@ -189,6 +198,7 @@ void Runner::finish() {
     // Every queued task has been handed out and deleted by run()
     queue.clear();
     queueIx = 0;
+    resetPenSwap();
     stopped = true;
     Serial.println(job == Drawing ? "Drawing finished" : "Marking finished");
     std::function<void()> done;
@@ -225,11 +235,35 @@ void Runner::run()
         return;
     }
 
+    if (swapStatus == SwapWaiting) {
+        if (!resumeRequested || movement->isMoving()) {
+            return;
+        }
+        // The pen was moved to test it, and Mural may have been raised or lowered
+        Serial.println("Pen swapped, returning to the drawing");
+        swapQueue.clear();
+        swapQueueIx = 0;
+        swapQueue.push_back(new PenTask(true, pen));
+        swapQueue.push_back(new InterpolatingMovementTask(movement, swapReturnPosition, speed));
+        if (swapReturnPenDown) {
+            swapQueue.push_back(new PenTask(false, pen));
+        }
+        swapStatus = SwapReturning;
+        resumeRequested = false;
+        display->showDrawing(getProgress());
+        currentTask = getNextTask();
+        currentTask->startRunning();
+        return;
+    }
+
     if (currentTask->isDone())
     {
         if (job == Drawing && totalDistance > 0 && currentTask->name() == InterpolatingMovementTask::NAME) {
             auto distanceCovered = Movement::distanceBetweenPoints(startPosition, targetPosition);
             distanceSoFar += distanceCovered;
+            if (pen->isDown()) {
+                drawnSinceSwap = drawnSinceSwap + float(distanceCovered);
+            }
             startPosition = targetPosition;
             auto newProgress = int(floor(distanceSoFar / totalDistance * 100));
             if (newProgress > 100) {
@@ -242,6 +276,11 @@ void Runner::run()
             }
         }
         delete currentTask;
+        currentTask = NULL;
+        updatePenSwap();
+        if (swapStatus == SwapWaiting) {
+            return;
+        }
         currentTask = getNextTask();
         if (currentTask != NULL)
         {
@@ -251,6 +290,99 @@ void Runner::run()
         {
             finish();
         }
+    }
+}
+
+bool Runner::isSwapIntervalOver() {
+    return swapInterval.mode != PenSwapInterval::Off && getPenSwapElapsed() >= swapInterval.every;
+}
+
+void Runner::resetPenSwap() {
+    swapQueue.clear();
+    swapQueueIx = 0;
+    swapRequested = false;
+    resumeRequested = false;
+    drawnSinceSwap = 0;
+    swapTimerStart = millis();
+    swapStatus = SwapNone;
+}
+
+void Runner::updatePenSwap() {
+    if (swapQueueIx < swapQueue.size()) {
+        return;
+    }
+    if (swapStatus == SwapMoving) {
+        Serial.println("Parked, waiting for the pen to be swapped");
+        display->showPenSwap();
+        swapStatus = SwapWaiting;
+        return;
+    }
+    if (swapStatus == SwapReturning) {
+        // Also forgets a swap requested in the meantime
+        resetPenSwap();
+        return;
+    }
+
+    // Once the file is drawn Mural is on its way to the park position anyway
+    if (job != Drawing || !openedFile || !openedFile.available()) {
+        swapStatus = SwapNone;
+        return;
+    }
+    if (!swapRequested && !isSwapIntervalOver()) {
+        return;
+    }
+    // A line is finished before a swap that came up by itself. A requested one can't wait for
+    // that: the pen may be dry, and some drawings are a single line.
+    if (!swapRequested && pen->isDown()) {
+        swapStatus = SwapDue;
+        return;
+    }
+
+    swapReturnPosition = movement->getCoordinates();
+    swapReturnPenDown = pen->isDown();
+    Serial.printf("Pausing at %.1f, %.1f to swap the pen\n", swapReturnPosition.x, swapReturnPosition.y);
+    swapQueue.clear();
+    swapQueueIx = 0;
+    swapQueue.push_back(new PenTask(true, pen));
+    swapQueue.push_back(new InterpolatingMovementTask(movement, getParkCoordinates(), speed));
+    swapRequested = false;
+    swapStatus = SwapMoving;
+}
+
+bool Runner::requestPenSwap() {
+    const PenSwapStatus status = swapStatus;
+    if (stopped || job != Drawing || (status != SwapNone && status != SwapDue)) {
+        return false;
+    }
+    swapRequested = true;
+    return true;
+}
+
+void Runner::resumeAfterPenSwap() {
+    resumeRequested = true;
+}
+
+bool Runner::isWaitingForPenSwap() {
+    return swapStatus == SwapWaiting && !resumeRequested;
+}
+
+Runner::PenSwapStatus Runner::getPenSwapStatus() {
+    const PenSwapStatus status = swapStatus;
+    return status == SwapNone && swapRequested ? SwapDue : status;
+}
+
+PenSwapInterval Runner::getPenSwapInterval() {
+    return swapInterval;
+}
+
+double Runner::getPenSwapElapsed() {
+    switch (swapInterval.mode) {
+        case PenSwapInterval::Distance:
+            return drawnSinceSwap / 1000.0;
+        case PenSwapInterval::Time:
+            return (millis() - swapTimerStart) / 60000.0;
+        default:
+            return 0;
     }
 }
 
@@ -268,6 +400,7 @@ int Runner::getProgress() {
 
 void Runner::dryRun() {
     park = ParkHome;
+    swapInterval = PenSwapInterval();
     initTaskProvider();
     job = Drawing;
     auto task = getNextTask();

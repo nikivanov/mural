@@ -77,6 +77,11 @@ void Display::showCalibration(double x, double y) {
     drawLines(lines, 1);
 }
 
+void Display::showPenSwap() {
+    String lines[] = {"Swap the pen", hotspotMode ? "http://" + ip : String("http://mural.local")};
+    drawLines(lines, 2);
+}
+
 void Display::showNoCard() {
     String lines[] = {"NO CARD"};
     drawLines(lines, 1);

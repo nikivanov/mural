@@ -19,6 +19,7 @@ class Display {
     void showAddress();
     void showCalibration(double x, double y);
     void showDrawing(int progress);
+    void showPenSwap();
     void showNoCard();
     void showFormatCountdown(int secondsLeft);
     void showFormatting();

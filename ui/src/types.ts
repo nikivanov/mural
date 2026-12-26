@@ -5,6 +5,8 @@ export type Phase =
   | 'PenCalibration'
   | 'Workspace'
   | 'Drawing'
+  /** Parked in the middle of a drawing, waiting for the pen to be swapped */
+  | 'PenSwap'
 
 /** A rectangle in mm */
 export interface Rect {
@@ -55,6 +57,8 @@ export interface BackendState {
   job?: 'draw' | 'mark' | 'none'
   /** Drawing progress, 0-100 */
   progress?: number
+  /** Only while a drawing is running */
+  penSwap?: PenSwapState
   /** Commands have been uploaded since the last restart */
   hasCommands?: boolean
   /** The rectangle whose corners were marked last, in safe-area coordinates (mm) */
@@ -64,7 +68,24 @@ export interface BackendState {
   run?: RunState
 }
 
-/** Where Mural parks once a drawing is done: home, or a corner or edge midpoint of the
+/** When Mural stops a drawing by itself to have its pen swapped */
+export type PenSwapMode = 'off' | 'distance' | 'time'
+
+export interface PenSwapInterval {
+  mode: PenSwapMode
+  /** distance: meters drawn with the pen down; time: minutes spent drawing */
+  every: number
+}
+
+export interface PenSwapState extends PenSwapInterval {
+  /** due: finishing the line first. moving: on the way to the park position. waiting: parked,
+   *  the phase is PenSwap. returning: on the way back to where the drawing stopped. */
+  status: 'none' | 'due' | 'moving' | 'waiting' | 'returning'
+  /** How much of the interval is used up, in its unit */
+  elapsed: number
+}
+
+/** Where Mural parks for pen swaps and once a drawing is done: home, or a corner or edge midpoint of the
  *  drawing area. Sent as /run's park parameter. */
 export type ParkPosition =
   | 'topLeft' | 'topCenter' | 'topRight'

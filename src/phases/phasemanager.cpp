@@ -6,6 +6,7 @@
 #include "pencalibrationphase.h"
 #include "workspacephase.h"
 #include "drawingphase.h"
+#include "penswapphase.h"
 #include "runstore.h"
 #include "AsyncJson.h"
 #include "ArduinoJson.h"
@@ -18,6 +19,7 @@ PhaseManager::PhaseManager(Movement* movement, Pen* pen, Runner* runner, AsyncWe
     penCalibrationPhase = new PenCalibrationPhase(this, pen, movement, display);
     workspacePhase = new WorkspacePhase(this, movement, pen, runner);
     drawingPhase = new DrawingPhase(this, runner, pen);
+    penSwapPhase = new PenSwapPhase(this, pen, movement, display, runner);
 
     this->movement = movement;
     this->pen = pen;
@@ -72,6 +74,10 @@ void PhaseManager::setPhase(PhaseNames name) {
             Serial.println("Drawing");
             currentPhase = drawingPhase;
             break;
+        case PhaseNames::PenSwap:
+            Serial.println("PenSwap");
+            currentPhase = penSwapPhase;
+            break;
         default:
             throw std::invalid_argument("Invalid Phase");
     }
@@ -120,6 +126,17 @@ void PhaseManager::respondWithState(AsyncWebServerRequest *request) {
     auto job = runner->getJob();
     root["job"] = job == Runner::Drawing ? "draw" : job == Runner::Marking ? "mark" : "none";
     root["progress"] = runner->getProgress();
+    if (job == Runner::Drawing) {
+        // In the order of Runner::PenSwapStatus and PenSwapInterval::Mode
+        static const char *statuses[] = {"none", "due", "moving", "waiting", "returning"};
+        static const char *modes[] = {"off", "distance", "time"};
+        const PenSwapInterval interval = runner->getPenSwapInterval();
+        JsonObject &swap = root.createNestedObject("penSwap");
+        swap["status"] = statuses[runner->getPenSwapStatus()];
+        swap["mode"] = modes[interval.mode];
+        swap["every"] = interval.every;
+        swap["elapsed"] = runner->getPenSwapElapsed();
+    }
     root["hasCommands"] = hasCommands;
     root["topDistance"] = topDistance;
     root["pulleyDiameter"] = movement->getPulleyDiameter();

@@ -44,16 +44,18 @@ interface Props {
   value: ParkPosition
   onChange: (value: ParkPosition) => void
   disabled?: boolean
+  /** Mural also parks there for pen swaps */
+  forPenSwaps?: boolean
 }
 
-/** 3×3 pad choosing where Mural parks once the drawing is done */
-export function ParkPositionPicker({ value, onChange, disabled = false }: Props) {
+/** 3×3 pad choosing where Mural parks once the drawing is done, and for pen swaps */
+export function ParkPositionPicker({ value, onChange, disabled = false, forPenSwaps = false }: Props) {
   const selected = POSITIONS.find((p) => p.id === value)!
   return (
     <div className={`space-y-1 ${disabled ? 'opacity-40 pointer-events-none' : ''}`}>
       <div className="flex justify-between items-center">
         <span className="text-xs sm:text-sm 2xl:text-base text-gray-400 uppercase tracking-wide">
-          Park when done
+          {forPenSwaps ? 'Park position' : 'Park when done'}
         </span>
         <span className="text-xs sm:text-sm 2xl:text-base text-gray-300">
           {value === 'home' ? 'Home' : `${selected.label} of the area`}
@@ -61,7 +63,7 @@ export function ParkPositionPicker({ value, onChange, disabled = false }: Props)
       </div>
       <div
         role="radiogroup"
-        aria-label="Park position when done"
+        aria-label={forPenSwaps ? 'Park position' : 'Park position when done'}
         className="mx-auto grid grid-cols-3 gap-1 w-28 sm:w-32 lg:w-36 p-1 rounded-xl bg-gray-800 shadow-lg shadow-black/40"
       >
         {POSITIONS.map((p) => {
@@ -86,6 +88,12 @@ export function ParkPositionPicker({ value, onChange, disabled = false }: Props)
           )
         })}
       </div>
+      {forPenSwaps && (
+        <p className="pt-1 text-xs sm:text-sm text-gray-400">
+          Mural parks here for every pen swap and when the drawing is done. Testing the new pen leaves a dot here, so a
+          corner is usually best.
+        </p>
+      )}
     </div>
   )
 }

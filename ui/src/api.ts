@@ -1,4 +1,4 @@
-import type { BackendState, DrawingArea, Rect, ParkPosition, RunMeta, RunState } from './types'
+import type { BackendState, DrawingArea, Rect, ParkPosition, PenSwapInterval, RunMeta, RunState } from './types'
 import { getSafeArea } from './drawingArea'
 
 // ---------------------------------------------------------------------------
@@ -71,10 +71,41 @@ function mockLayerDone(layer: string) {
   saveMockRun()
 }
 
+/** Moves a fake pen swap along. True while it holds the drawing up. */
+function stepMockPenSwap(): boolean {
+  const swap = _mockState.penSwap
+  if (!swap) return false
+  const update = (changes: Partial<typeof swap>, phase = _mockState.phase) => {
+    _mockState = { ..._mockState, phase, penSwap: { ...swap, ...changes } }
+  }
+  switch (swap.status) {
+    case 'due':
+      update({ status: 'moving' })
+      return true
+    case 'moving':
+      update({ status: 'waiting' }, 'PenSwap')
+      return true
+    case 'waiting':
+      return true
+    case 'returning':
+      update({ status: 'none', elapsed: 0 })
+      return true
+    case 'none':
+      if (swap.mode !== 'off') {
+        // Fast enough to see two swaps in a drawing
+        const elapsed = swap.elapsed + swap.every / 4
+        update({ elapsed, status: elapsed >= swap.every ? 'due' : 'none' })
+      }
+      return false
+  }
+}
+
 /** Runs a fake drawing / marking job, then returns to the workspace like the firmware does */
-function startMockJob(job: 'draw' | 'mark', layer?: string) {
-  _mockState = { ..._mockState, phase: 'Drawing', busy: true, job, progress: 0 }
+function startMockJob(job: 'draw' | 'mark', layer?: string, interval?: PenSwapInterval) {
+  const penSwap = interval && { ...interval, status: 'none' as const, elapsed: 0 }
+  _mockState = { ..._mockState, phase: 'Drawing', busy: true, job, progress: 0, penSwap }
   const iv = setInterval(() => {
+    if (stepMockPenSwap()) return
     const progress = Math.min(100, (_mockState.progress ?? 0) + (job === 'draw' ? 10 : 50))
     _mockState = { ..._mockState, progress }
     if (progress >= 100) {
@@ -84,7 +115,7 @@ function startMockJob(job: 'draw' | 'mark', layer?: string) {
         // The marker has to be swapped after every layer
         _mockState = { ..._mockState, penReady: false, penDistance: -1 }
       }
-      _mockState = { ..._mockState, phase: 'Workspace', busy: false, job: 'none', progress: 0 }
+      _mockState = { ..._mockState, phase: 'Workspace', busy: false, job: 'none', progress: 0, penSwap: undefined }
     }
   }, 1000)
 }
@@ -101,8 +132,18 @@ function mockPost(url: string, body: Record<string, unknown>): Promise<unknown> 
       setTimeout(() => { _mockState = { ..._mockState, phase: 'PenCalibration', homed: true, moving: false } }, 1500)
       return mockDelay(1)
     case '/setPenDistance':
+      if (s.phase === 'PenSwap') {
+        _mockState = { ...s, phase: 'Drawing', penDistance: Number(body.angle), penSwap: { ...s.penSwap!, status: 'returning' } }
+        return mockDelay(_mockState)
+      }
       // While drawing this only fine-tunes the pen
       _mockState = { ...s, phase: s.phase === 'Drawing' ? 'Drawing' : 'Workspace', penReady: true, penDistance: Number(body.angle) }
+      return mockDelay(_mockState)
+    case '/swapPen':
+      _mockState = { ...s, penSwap: { ...s.penSwap!, status: 'due' } }
+      return mockDelay(_mockState)
+    case '/keepPen':
+      _mockState = { ...s, phase: 'Drawing', penSwap: { ...s.penSwap!, status: 'returning' } }
       return mockDelay(_mockState)
     case '/beginSetup':
       _mockState = body.penOnly === 'true'
@@ -127,7 +168,7 @@ function mockPost(url: string, body: Record<string, unknown>): Promise<unknown> 
         _mockRun = { ..._mockRun, current: layer, resumed: true }
         saveMockRun()
       }
-      startMockJob('draw', layer)
+      startMockJob('draw', layer, { mode: (body.penSwap ?? 'off') as PenSwapInterval['mode'], every: Number(body.penSwapEvery ?? 0) })
       return mockDelay(withMockRun(_mockState))
     }
     case '/startRun':
@@ -270,7 +311,8 @@ export const extendToHome = (): Promise<number> => post<number>('/extendToHome')
 export const setServo = (angle: number): Promise<void> =>
   post<void>('/setServo', { angle: String(angle) })
 
-/** Finishes the pen calibration, or fine-tunes the lowered pen while Mural draws */
+/** Finishes the pen calibration, or fine-tunes the lowered pen while Mural draws. During a pen swap
+ *  the drawing then carries on. */
 export const setPenDistance = (angle: number): Promise<BackendState> =>
   post('/setPenDistance', { angle: String(angle) })
 
@@ -281,10 +323,28 @@ export const postMotorCommand = (command: string): Promise<void> =>
   post<void>('/command', { command })
 
 /** Starts drawing the uploaded commands. Needs the bot homed and the pen calibrated.
- *  park: where Mural goes once the drawing is done.
+ *  park: where Mural goes for pen swaps and once the drawing is done.
+ *  penSwap: when Mural stops by itself to have its pen swapped.
  *  layer: the multicolor run's layer these commands draw, so Mural records its progress. */
-export const run = (speed: number, park: ParkPosition, layer?: string): Promise<BackendState> =>
-  post('/run', layer ? { speed: String(speed), park, layer } : { speed: String(speed), park })
+export const run = (
+  speed: number,
+  park: ParkPosition,
+  penSwap: PenSwapInterval,
+  layer?: string,
+): Promise<BackendState> =>
+  post('/run', {
+    speed: String(speed),
+    park,
+    penSwap: penSwap.mode,
+    ...(penSwap.mode !== 'off' ? { penSwapEvery: String(penSwap.every) } : {}),
+    ...(layer ? { layer } : {}),
+  })
+
+/** Stops the drawing for a pen swap as soon as the current move ends */
+export const swapPen = (): Promise<BackendState> => post('/swapPen')
+
+/** Ends a pen swap without a new pen: the drawing carries on with the calibration it had */
+export const keepPen = (): Promise<BackendState> => post('/keepPen')
 
 /** Saves a multicolor run for the source image uploaded with uploadRunSource. layers are the
  *  channel ids in drawing order. Replaces any saved run. */
