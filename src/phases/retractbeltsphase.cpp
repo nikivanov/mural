@@ -6,6 +6,9 @@ RetractBeltsPhase::RetractBeltsPhase(PhaseManager* manager, Movement* movement) 
 }
 
 void RetractBeltsPhase::doneWithPhase(AsyncWebServerRequest *request) {
+    // The next phase can't stop them
+    movement->leftStepper(0);
+    movement->rightStepper(0);
     manager->setPhase(PhaseManager::ExtendToHome);
     manager->respondWithState(request);
 }

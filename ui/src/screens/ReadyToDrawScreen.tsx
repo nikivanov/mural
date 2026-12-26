@@ -7,10 +7,17 @@ import { Button } from '../components/Button'
 import { Slider } from '../components/Slider'
 import { ParkPositionPicker, isParkPosition } from '../components/ParkPositionPicker'
 import { PenSwapPicker } from '../components/PenSwapPicker'
+import { MOTION_RANGES, loadMotionSettings, saveMotionSettings, type MotionSettings } from '../motion'
 import { describePenSwaps, loadPenSwapSettings, measureCommands, savePenSwapSettings, toInterval } from '../penSwap'
 
+const MOTION_LABELS: [keyof MotionSettings, string][] = [
+  ['drawSpeed', 'Drawing speed (mm/s)'],
+  ['travelSpeed', 'Travel speed, pen up (mm/s)'],
+  ['acceleration', 'Acceleration (mm/s²)'],
+  ['cornerSpeed', 'Corner speed (mm/s)'],
+]
+
 interface Props {
-  state: BackendState
   /** The uploaded commands */
   commands: string
   /** The multicolor run's layer the uploaded commands draw */
@@ -19,11 +26,9 @@ interface Props {
   onBack: () => void
 }
 
-export function ReadyToDrawScreen({ state, commands, layer, onStarted, onBack }: Props) {
+export function ReadyToDrawScreen({ commands, layer, onStarted, onBack }: Props) {
   const [busy, setBusy] = useState(false)
-  const [speed, setSpeed] = useState<number>(() =>
-    parseInt(localStorage.getItem('muralSpeed') ?? '650', 10)
-  )
+  const [motion, setMotion] = useState(loadMotionSettings)
 
   // Remembered, so every layer of a multicolor run parks in the same place
   const [park, setPark] = useState<ParkPosition>(() => {
@@ -34,8 +39,8 @@ export function ReadyToDrawScreen({ state, commands, layer, onStarted, onBack }:
   const [penSwap, setPenSwap] = useState(loadPenSwapSettings)
   const length = useMemo(() => measureCommands(commands), [commands])
   const penSwapSummary = useMemo(
-    () => describePenSwaps(penSwap, length, speed, state.pulleyDiameter),
-    [penSwap, length, speed, state.pulleyDiameter],
+    () => describePenSwaps(penSwap, length, motion),
+    [penSwap, length, motion],
   )
 
   useEffect(() => {
@@ -43,8 +48,8 @@ export function ReadyToDrawScreen({ state, commands, layer, onStarted, onBack }:
   }, [penSwap])
 
   useEffect(() => {
-    localStorage.setItem('muralSpeed', String(speed))
-  }, [speed])
+    saveMotionSettings(motion)
+  }, [motion])
 
   useEffect(() => {
     localStorage.setItem('muralPark', park)
@@ -53,7 +58,7 @@ export function ReadyToDrawScreen({ state, commands, layer, onStarted, onBack }:
   async function handleBegin() {
     setBusy(true)
     try {
-      onStarted(await run(speed, park, toInterval(penSwap), layer?.id))
+      onStarted(await run(motion, park, toInterval(penSwap), layer?.id))
     } catch (err) {
       setBusy(false)
       await showAlert(`Failed to start drawing: ${err instanceof Error ? err.message : err}`)
@@ -69,9 +74,22 @@ export function ReadyToDrawScreen({ state, commands, layer, onStarted, onBack }:
           : 'The drawing has been uploaded and verified. Make sure the pen is in place.'
       }
     >
-      <Slider label="Speed (steps/s)" min={300} max={2000} step={50} value={speed} onChange={setSpeed} />
-      <p style={{ color: 'yellow', margin: '4px 0 8px', fontSize: '0.85em' }}>
-        ⚠ Speed control is experimental. Use 650 for best results.
+      {MOTION_LABELS.map(([key, label]) => (
+        <Slider
+          key={key}
+          id={key}
+          label={label}
+          min={MOTION_RANGES[key].min}
+          max={MOTION_RANGES[key].max}
+          step={MOTION_RANGES[key].step}
+          value={motion[key]}
+          onChange={(value) => setMotion((m) => ({ ...m, [key]: value }))}
+          disabled={busy}
+        />
+      ))}
+      <p className="text-xs sm:text-sm text-gray-500">
+        Mural speeds up on long lines and slows down to the corner speed for sharp turns. Lower the corner speed or the
+        acceleration if corners come out soft.
       </p>
       <PenSwapPicker value={penSwap} onChange={setPenSwap} summary={penSwapSummary} disabled={busy} />
       <ParkPositionPicker value={park} onChange={setPark} disabled={busy} forPenSwaps={penSwap.mode !== 'off'} />

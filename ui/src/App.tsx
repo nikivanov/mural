@@ -671,7 +671,6 @@ export default function App() {
     case 'ReadyToDraw':
       currentScreen = (
         <ReadyToDrawScreen
-          state={backendState!}
           commands={drawing!.commands}
           layer={drawing?.runMeta && drawing.channel ? drawing.channel : undefined}
           onStarted={handleDrawStarted}

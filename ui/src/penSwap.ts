@@ -1,3 +1,4 @@
+import { estimateTimes, type MotionSettings, type Moves } from './motion'
 import type { PenSwapInterval, PenSwapMode, PenSwapState } from './types'
 
 // Pen swaps in the middle of a drawing: Mural stops after so many meters or hours, parks and waits
@@ -42,55 +43,63 @@ export function toInterval({ mode, meters, hours }: PenSwapSettings): PenSwapInt
 export interface DrawingLength {
   /** Drawn with the pen down (mm) */
   drawn: number
-  /** Traveled in all (mm) */
-  total: number
-  /** drawn and total at each command that ends with the pen up, except the last command */
-  stops: { drawn: number; total: number }[]
+  moves: Moves
+  /** What was drawn (mm) and how many moves were made by each command that ends with the pen up,
+   *  except the last command */
+  stops: { drawn: number; moves: number }[]
 }
 
 export function measureCommands(commands: string): DrawingLength {
+  const lines = commands.split('\n')
+  const moves: Moves = {
+    count: 0,
+    lengths: new Float32Array(lines.length),
+    turns: new Float32Array(lines.length),
+    down: new Uint8Array(lines.length),
+  }
   let drawn = 0
-  let total = 0
   let down = false
   let last: [number, number] | null = null
+  /** Of the move before, unless Mural stopped after it */
+  let direction: [number, number] | null = null
   const stops: DrawingLength['stops'] = []
-  const lines = commands.split('\n')
   lines.forEach((line, i) => {
     // The header: total distance and height
     if (!line || line[0] === 'd' || line[0] === 'h') return
     if (line[0] === 'p') {
       down = line[1] === '1'
+      direction = null
     } else {
       const [x, y] = line.split(' ').map(Number)
-      if (last) {
-        const distance = Math.hypot(x - last[0], y - last[1])
-        total += distance
+      const dx = last ? x - last[0] : 0
+      const dy = last ? y - last[1] : 0
+      const distance = Math.hypot(dx, dy)
+      if (distance > 0) {
+        const n = moves.count++
+        moves.lengths[n] = distance
+        moves.turns[n] = direction
+          ? Math.abs(Math.atan2(direction[0] * dy - direction[1] * dx, direction[0] * dx + direction[1] * dy))
+          : -1
+        moves.down[n] = down ? 1 : 0
+        direction = [dx, dy]
         if (down) drawn += distance
       }
       last = [x, y]
     }
-    if (!down && i < lines.length - 1) stops.push({ drawn, total })
+    if (!down && i < lines.length - 1) stops.push({ drawn, moves: moves.count })
   })
-  return { drawn, total, stops }
+  return { drawn, moves, stops }
 }
 
-/** Motor steps per pulley turn: stepsPerRotation in the firmware */
-const STEPS_PER_ROTATION = 1600
-const DEFAULT_PULLEY_DIAMETER_MM = 10.14926
-
-/** Roughly how fast the belts move at a speed setting (mm/s) */
-function beltSpeed(stepsPerSecond: number, pulleyDiameter = DEFAULT_PULLEY_DIAMETER_MM): number {
-  return (stepsPerSecond / STEPS_PER_ROTATION) * Math.PI * pulleyDiameter
-}
-
-/** How often Mural will stop, doing what Runner::updatePenSwap does in the firmware */
-function countSwaps(stops: DrawingLength['stops'], unit: 'drawn' | 'total', everyMm: number): number {
+/** How often Mural will stop, doing what Runner::updatePenSwap does in the firmware.
+ *  positions: how far the drawing is at each stop, in the unit of every */
+function countSwaps(positions: number[], every: number): number {
   let count = 0
   let last = 0
-  for (const stop of stops) {
-    if (stop[unit] - last >= everyMm) {
+  for (const position of positions) {
+    if (position - last >= every) {
       count++
-      last = stop[unit]
+      last = position
     }
   }
   return count
@@ -107,18 +116,16 @@ function formatMinutes(minutes: number): string {
 export function describePenSwaps(
   settings: PenSwapSettings,
   length: DrawingLength,
-  speed: number,
-  pulleyDiameter?: number,
+  motion: MotionSettings,
 ): string {
   if (settings.mode === 'off') return "Mural won't stop to have its pen swapped."
   const byTime = settings.mode === 'time'
-  const mmPerMinute = beltSpeed(speed, pulleyDiameter) * 60
-  const everyMm = byTime ? settings.hours * 60 * mmPerMinute : settings.meters * 1000
-  const count = countSwaps(length.stops, byTime ? 'total' : 'drawn', everyMm)
-  const size = byTime
-    ? `takes about ${formatMinutes(length.total / mmPerMinute)} at this speed`
-    : `draws ${(length.drawn / 1000).toFixed(1)} m`
-  if (count === 0 && (byTime ? length.total : length.drawn) > everyMm) {
+  const times = byTime ? estimateTimes(length.moves, motion) : null
+  const every = times ? settings.hours * 3600 : settings.meters * 1000
+  const whole = times ? times[length.moves.count] : length.drawn
+  const count = countSwaps(length.stops.map((s) => (times ? times[s.moves] : s.drawn)), every)
+  const size = times ? `takes about ${formatMinutes(whole / 60)} at these speeds` : `draws ${(whole / 1000).toFixed(1)} m`
+  if (count === 0 && whole > every) {
     return `This drawing ${size}, but the pen is never lifted once a swap is due, so Mural won't stop by itself. You can still swap the pen while it draws.`
   }
   if (count === 0) return `This drawing ${size}: no swaps.`

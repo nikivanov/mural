@@ -1,7 +1,12 @@
 #include "pentask.h"
-PenTask::PenTask(bool up, Pen *pen) {
+PenTask::PenTask(bool up, Movement *movement, Pen *pen) {
     this->up = up;
+    this->movement = movement;
     this->pen = pen;
+}
+
+bool PenTask::canStart() {
+    return movement->settle();
 }
 
 void PenTask::startRunning() {

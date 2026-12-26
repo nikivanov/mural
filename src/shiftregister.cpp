@@ -3,21 +3,39 @@
 #if defined(MURAL_BOARD_MKS_DLC32)
 
 #include <Arduino.h>
+#include "soc/gpio_struct.h"
 
 namespace {
-    // TMC2209 needs ~100ns; keep generous margin for other StepStick drivers.
-    constexpr int STEP_PULSE_US = 2;
+    // The registers used below only cover the first 32 pins
+    static_assert(SR_DATA_PIN < 32 && SR_CLOCK_PIN < 32 && SR_LATCH_PIN < 32, "Pin not supported");
 
     portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
     uint8_t image = 0;
     bool initialized = false;
 
-    // Shifts the image out MSB first so bit n ends up on Qn, then latches it (RCLK rising edge).
-    // Caller must hold the mux.
-    void shiftOutLocked(uint8_t value) {
-        shiftOut(SR_DATA_PIN, SR_CLOCK_PIN, MSBFIRST, value);
-        digitalWrite(SR_LATCH_PIN, HIGH);
-        digitalWrite(SR_LATCH_PIN, LOW);
+    // Written twice to hold each level long enough for the 74HC595, which needs up to ~25ns
+    inline __attribute__((always_inline)) void setPin(int pin, bool high) {
+        volatile uint32_t &reg = high ? GPIO.out_w1ts : GPIO.out_w1tc;
+        reg = 1u << pin;
+        reg = 1u << pin;
+    }
+
+    // Replaces the bits in mask. Shifts the image out MSB first so bit n ends up on Qn, then
+    // latches it (RCLK rising edge).
+    void IRAM_ATTR update(uint8_t mask, uint8_t bits, bool force = false) {
+        portENTER_CRITICAL_SAFE(&mux);
+        const uint8_t next = (image & ~mask) | bits;
+        if (next != image || force) {
+            image = next;
+            for (int bit = 7; bit >= 0; bit--) {
+                setPin(SR_DATA_PIN, next & (1 << bit));
+                setPin(SR_CLOCK_PIN, true);
+                setPin(SR_CLOCK_PIN, false);
+            }
+            setPin(SR_LATCH_PIN, true);
+            setPin(SR_LATCH_PIN, false);
+        }
+        portEXIT_CRITICAL_SAFE(&mux);
     }
 }
 
@@ -31,41 +49,20 @@ void ShiftRegister::begin() {
     digitalWrite(SR_CLOCK_PIN, LOW);
     digitalWrite(SR_LATCH_PIN, LOW);
 
-    portENTER_CRITICAL(&mux);
-    image = 1 << SR_MOTOR_ENABLE_BIT;   // EN is active low: start with drivers disabled
-    shiftOutLocked(image);
-    portEXIT_CRITICAL(&mux);
+    // EN is active low: start with drivers disabled
+    update(0xff, 1 << SR_MOTOR_ENABLE_BIT, true);
     initialized = true;
 }
 
-void ShiftRegister::writeBit(int bit, bool value) {
-    portENTER_CRITICAL(&mux);
-    uint8_t next = value ? (image | (1 << bit)) : (image & ~(1 << bit));
-    if (next != image) {
-        image = next;
-        shiftOutLocked(image);
-    }
-    portEXIT_CRITICAL(&mux);
-}
-
 void ShiftRegister::setMotorsEnabled(bool enabled) {
-    writeBit(SR_MOTOR_ENABLE_BIT, !enabled);
+    update(1 << SR_MOTOR_ENABLE_BIT, enabled ? 0 : 1 << SR_MOTOR_ENABLE_BIT);
 }
 
-namespace {
-    // DIR is latched on its own first (no-op if unchanged) to meet the driver's
-    // DIR-to-STEP setup time.
-    void pulse(int stepBit, int dirBit, bool dirLevel) {
-        ShiftRegister::writeBit(dirBit, dirLevel);
-        ShiftRegister::writeBit(stepBit, true);
-        delayMicroseconds(STEP_PULSE_US);
-        ShiftRegister::writeBit(stepBit, false);
-    }
+void IRAM_ATTR ShiftRegister::writeMotors(bool leftStep, bool leftDir, bool rightStep, bool rightDir) {
+    constexpr uint8_t mask = (1 << SR_LEFT_STEP_BIT) | (1 << SR_LEFT_DIR_BIT) |
+                             (1 << SR_RIGHT_STEP_BIT) | (1 << SR_RIGHT_DIR_BIT);
+    update(mask, (leftStep << SR_LEFT_STEP_BIT) | (leftDir << SR_LEFT_DIR_BIT) |
+                 (rightStep << SR_RIGHT_STEP_BIT) | (rightDir << SR_RIGHT_DIR_BIT));
 }
-
-void ShiftRegisterSteps::leftForward()   { pulse(SR_LEFT_STEP_BIT, SR_LEFT_DIR_BIT, !LEFT_DIR_INVERTED); }
-void ShiftRegisterSteps::leftBackward()  { pulse(SR_LEFT_STEP_BIT, SR_LEFT_DIR_BIT, LEFT_DIR_INVERTED); }
-void ShiftRegisterSteps::rightForward()  { pulse(SR_RIGHT_STEP_BIT, SR_RIGHT_DIR_BIT, !RIGHT_DIR_INVERTED); }
-void ShiftRegisterSteps::rightBackward() { pulse(SR_RIGHT_STEP_BIT, SR_RIGHT_DIR_BIT, RIGHT_DIR_INVERTED); }
 
 #endif

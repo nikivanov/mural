@@ -11,18 +11,9 @@ namespace ShiftRegister {
     // Latches a safe state (drivers disabled, all STEP/DIR low). Call as early as possible
     // in setup(): until the first latch the 595 outputs are random. Safe to call again.
     void begin();
-    void writeBit(int bit, bool value);
     void setMotorsEnabled(bool enabled);
-}
-
-// AccelStepper FUNCTION-interface callbacks: each emits one step pulse in a fixed direction.
-// AccelStepper picks forward/backward from the sign of its speed, so callers must pass
-// signed speeds (see moveAtSpeed in movement.cpp).
-namespace ShiftRegisterSteps {
-    void leftForward();
-    void leftBackward();
-    void rightForward();
-    void rightBackward();
+    // Sets the STEP and DIR lines of both motors at once. Called from the step timer's interrupt.
+    void writeMotors(bool leftStep, bool leftDir, bool rightStep, bool rightDir);
 }
 
 #endif

@@ -1,6 +1,5 @@
 #include "runner.h"
 #include "tasks/movementtask.h"
-#include "tasks/interpolatingmovementtask.h"
 #include "tasks/pentask.h"
 #include "pen.h"
 #include "display.h"
@@ -55,7 +54,7 @@ void Runner::initTaskProvider() {
 
     queue.clear();
     queueIx = 0;
-    queue.push_back(new InterpolatingMovementTask(movement, getParkCoordinates(), speed));
+    queue.push_back(new MovementTask(movement, pen, getParkCoordinates()));
 }
 
 bool Runner::parseParkPosition(const String &value, ParkPosition &out) {
@@ -84,30 +83,28 @@ Movement::Point Runner::getParkCoordinates() {
     return Movement::Point(area.x + area.width * col / 2, area.y + height * row / 2);
 }
 
-void Runner::start(int speed, ParkPosition park, PenSwapInterval swapInterval, std::function<void()> onDone) {
+void Runner::start(const MotionSettings &motion, ParkPosition park, PenSwapInterval swapInterval, std::function<void()> onDone) {
     if (!stopped) {
         throw std::invalid_argument("busy");
     }
-    this->speed = speed;
     this->park = park;
     this->swapInterval = swapInterval;
     initTaskProvider();
+    movement->setMotion(motion);
     onDrawingDone = onDone;
     job = Drawing;
-    currentTask = getNextTask();
-    currentTask->startRunning();
     stopped = false;
 }
 
 void Runner::queueMove(double safeX, double safeY) {
-    queue.push_back(new InterpolatingMovementTask(movement, Movement::Point(safeX, safeY), speed));
+    queue.push_back(new MovementTask(movement, pen, Movement::Point(safeX, safeY)));
 }
 
 void Runner::startMarks(MarkRect rect, double armLength) {
     if (!stopped) {
         throw std::invalid_argument("busy");
     }
-    speed = printSpeedSteps;
+    movement->setMotion(MotionSettings());
     swapInterval = PenSwapInterval();
     resetPenSwap();
 
@@ -125,17 +122,17 @@ void Runner::startMarks(MarkRect rect, double armLength) {
     // Each corner: travel to the end of the vertical arm, lower the pen, draw through the corner
     // to the end of the horizontal arm, lift. Clockwise from the top left keeps travel short.
     const double corners[4][2] = {{left, top}, {right, top}, {right, bottom}, {left, bottom}};
-    queue.push_back(new PenTask(true, pen));
+    queue.push_back(new PenTask(true, movement, pen));
     for (auto &corner : corners) {
         const double cx = corner[0];
         const double cy = corner[1];
         const double towardsMiddleX = cx == left ? armX : -armX;
         const double towardsMiddleY = cy == top ? armY : -armY;
         queueMove(cx, cy + towardsMiddleY);
-        queue.push_back(new PenTask(false, pen));
+        queue.push_back(new PenTask(false, movement, pen));
         queueMove(cx, cy);
         queueMove(cx + towardsMiddleX, cy);
-        queue.push_back(new PenTask(true, pen));
+        queue.push_back(new PenTask(true, movement, pen));
     }
     auto home = movement->getHomeCoordinates();
     queueMove(home.x, home.y);
@@ -146,8 +143,6 @@ void Runner::startMarks(MarkRect rect, double armLength) {
     totalDistance = 0;  // no progress reporting for marks
     progress = -1;
     job = Marking;
-    currentTask = getNextTask();
-    currentTask->startRunning();
     stopped = false;
 }
 
@@ -157,11 +152,11 @@ Task *Runner::getNextFileTask() {
     {
         if (line.charAt(1) == '1')
         {
-            return new PenTask(false, pen);
+            return new PenTask(false, movement, pen);
         }
         else
         {
-            return new PenTask(true, pen);
+            return new PenTask(true, movement, pen);
         }
     }
     else
@@ -169,7 +164,7 @@ Task *Runner::getNextFileTask() {
         auto x = line.substring(0, line.indexOf(" ")).toDouble();
         auto y = line.substring(line.indexOf(" ") + 1).toDouble();
         targetPosition = toSafeCoordinates(x, y);
-        return new InterpolatingMovementTask(movement, targetPosition, speed);
+        return new MovementTask(movement, pen, targetPosition);
     }
 }
 
@@ -199,6 +194,9 @@ void Runner::finish() {
     queue.clear();
     queueIx = 0;
     resetPenSwap();
+    // Whatever moves next isn't part of this job
+    movement->setMotion(MotionSettings());
+    movement->logStats();
     stopped = true;
     Serial.println(job == Drawing ? "Drawing finished" : "Marking finished");
     std::function<void()> done;
@@ -243,22 +241,53 @@ void Runner::run()
         Serial.println("Pen swapped, returning to the drawing");
         swapQueue.clear();
         swapQueueIx = 0;
-        swapQueue.push_back(new PenTask(true, pen));
-        swapQueue.push_back(new InterpolatingMovementTask(movement, swapReturnPosition, speed));
+        swapQueue.push_back(new PenTask(true, movement, pen));
+        swapQueue.push_back(new MovementTask(movement, pen, swapReturnPosition));
         if (swapReturnPenDown) {
-            swapQueue.push_back(new PenTask(false, pen));
+            swapQueue.push_back(new PenTask(false, movement, pen));
         }
         swapStatus = SwapReturning;
         resumeRequested = false;
         display->showDrawing(getProgress());
-        currentTask = getNextTask();
-        currentTask->startRunning();
         return;
+    }
+
+    if (currentTask == NULL) {
+        // Moves are taken from the file only when the bot needs them. That way a pen swap doesn't have
+        // to wait for moves that aren't due yet.
+        if (!movement->canQueueMove()) {
+            return;
+        }
+        // The last move of a swap is queued, but Mural may still be on its way to the park position
+        if (swapStatus == SwapMoving && swapQueueIx >= swapQueue.size() && !movement->settle()) {
+            return;
+        }
+        updatePenSwap();
+        if (swapStatus == SwapWaiting) {
+            return;
+        }
+        currentTask = getNextTask();
+        if (currentTask == NULL) {
+            if (movement->settle()) {
+                finish();
+            }
+            return;
+        }
+        taskStarted = false;
+    }
+
+    if (!taskStarted) {
+        if (!currentTask->canStart()) {
+            return;
+        }
+        currentTask->startRunning();
+        taskStarted = true;
     }
 
     if (currentTask->isDone())
     {
-        if (job == Drawing && totalDistance > 0 && currentTask->name() == InterpolatingMovementTask::NAME) {
+        // Counted once a move is queued, slightly ahead of the pen
+        if (job == Drawing && totalDistance > 0 && currentTask->name() == MovementTask::NAME) {
             auto distanceCovered = Movement::distanceBetweenPoints(startPosition, targetPosition);
             distanceSoFar += distanceCovered;
             if (pen->isDown()) {
@@ -277,19 +306,6 @@ void Runner::run()
         }
         delete currentTask;
         currentTask = NULL;
-        updatePenSwap();
-        if (swapStatus == SwapWaiting) {
-            return;
-        }
-        currentTask = getNextTask();
-        if (currentTask != NULL)
-        {
-            currentTask->startRunning();
-        }
-        else
-        {
-            finish();
-        }
     }
 }
 
@@ -338,13 +354,13 @@ void Runner::updatePenSwap() {
         return;
     }
 
-    swapReturnPosition = movement->getCoordinates();
+    swapReturnPosition = movement->getTargetCoordinates();
     swapReturnPenDown = pen->isDown();
     Serial.printf("Pausing at %.1f, %.1f to swap the pen\n", swapReturnPosition.x, swapReturnPosition.y);
     swapQueue.clear();
     swapQueueIx = 0;
-    swapQueue.push_back(new PenTask(true, pen));
-    swapQueue.push_back(new InterpolatingMovementTask(movement, getParkCoordinates(), speed));
+    swapQueue.push_back(new PenTask(true, movement, pen));
+    swapQueue.push_back(new MovementTask(movement, pen, getParkCoordinates()));
     swapRequested = false;
     swapStatus = SwapMoving;
 }

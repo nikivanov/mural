@@ -1,21 +1,21 @@
 #ifndef Movement_h
 #define Movement_h
 
-#include "AccelStepper.h"
 #include "Arduino.h"
+#include <atomic>
 #include "display.h"
 #include "board.h"
 #include "Preferences.h"
+#include "motion/motionsettings.h"
+#include "motion/pathplanner.h"
 #if MURAL_HAS_TMC_UART
 #include "TMCStepper.h"
 #endif
 
 // Motor driver parameters.
-constexpr int printSpeedSteps = 650;
-constexpr int  moveSpeedSteps = 2000;
-constexpr long INFINITE_STEPS = 999999999;
-constexpr long acceleration = 999999999;  // Essentially infinite, causing instant stop / start
 constexpr int stepsPerRotation = 200 * MICROSTEPS;
+constexpr double jogSpeed = 13;             // [mm/s] Speed of a belt that is moved by hand.
+constexpr double beltMoveSpeed = 40;        // [mm/s] Speed of moves that only care about belt lengths.
 
 // Geometry parameters:
 // Effective diameter of the pulley+belts. Settable from the UI (see Movement::setPulleyDiameter);
@@ -71,13 +71,57 @@ private:
     double minSafeXOffset;
     double width;               // width of the safe drawing area [mm]
     DrawingArea drawingArea;    // Sub-area the drawing is restricted to, within the safe area.
-    volatile bool moving;
     bool homed;
-    double X = -1;              // Location of Pen in x [mm].
+    double X = -1;              // Location of Pen in x [mm]. While moving, where it stops.
     double Y = -1;              // Location of Pen in y [mm].
     bool startedHoming;
-    AccelStepper *leftMotor;
-    AccelStepper *rightMotor;
+
+    // Moves are set up while the bot stands still, by the main loop or a web request. moving is set
+    // last: from then on everything below belongs to the main loop, except for the atomics.
+    enum Mode {Path, Belts, Jog};
+    std::atomic<bool> moving{false};
+    Mode mode = Path;
+    MotionSettings motion;
+    // Belt lengths the motors have been told to go to so far [steps]
+    long leftSteps = 0;
+    long rightSteps = 0;
+
+    // Path: draws the moves queued by queueMove()
+    PathPlanner planner;
+    bool expectingMoves = false;            // More moves are about to be queued.
+
+    // Belts: both belts change their lengths in proportion, whatever that means for the pen. Also
+    // comes before a path if the belts don't have the lengths they should at its start.
+    struct BeltMove {
+        bool active = false;
+        long leftStart, rightStart;         // [steps]
+        long leftDelta, rightDelta;         // [steps]
+        double length;                      // Of the belt that moves further [mm].
+        double remaining;                   // [mm]
+        double speed;                       // [mm/s]
+    } beltMove;
+    std::atomic<bool> beltStopRequested{false};
+
+    // Jog: each belt moves on its own until told to stop. Directions are -1, 0 or 1.
+    struct JogState {
+        std::atomic<int> direction{0};
+        double speed = 0;                   // [mm/s]
+        double position = 0;                // [steps]
+    } leftJog, rightJog;
+
+    uint32_t longestSlice = 0;              // Time it took to work out a slice [us].
+
+    void jog(JogState &state, int direction);
+    void startJog();
+    // Starts changing the belt lengths, on their own (Belts) or ahead of a path.
+    void setUpBeltMove(long left, long right);
+    // Work out where the belts have to be after the next slice of time. False once finished.
+    bool advanceBeltMove(double &left, double &right);
+    bool advanceJog(double &left, double &right);
+    bool advancePath(double &left, double &right);
+    bool advance(double &left, double &right);
+    double stepsPerMm() const { return stepsPerRotation / circumference; }
+    void checkTarget(double x, double y);
 #if MURAL_HAS_TMC_UART
     HardwareSerial *tmcSerial;
     TMC2209Stepper *leftDriver;
@@ -86,16 +130,10 @@ private:
     Display *display;
     void setOrigin();
 
+    // Belt lengths in steps. Not rounded, so that slow moves stay smooth.
     struct Lengths {
-        int left;
-        int right;
-        Lengths(int left, int right) {
-            this->left = left;
-            this->right = right;
-        }
-        Lengths() {
-
-        }
+        double left;
+        double right;
     };
 
     Lengths getBeltLengths(double x, double y);
@@ -106,7 +144,6 @@ private:
     inline void getRightTangentPoint(const double frameX, const double frameY, const double gamma, double& x_PR, double& y_PR) const;
     void getBeltAngles(const double frameX, const double frameY, const double gamma, double& phi_L, double& phi_R) const;
     void getBeltForces(const double phi_L, const double phi_R, double& F_L, double&F_R) const;
-    double solveTorqueEquilibrium(const double phi_L, const double phi_R, const double F_L, const double F_R, const double gamma_start) const;
     double getDilationCorrectedBeltLength(double belt_length, double F_belt) const;
     
 public:
@@ -134,6 +171,8 @@ public:
     void unhome();
     double getWidth();
     Point getCoordinates();
+    // Where the pen is once every queued move is done. Works while moving, too.
+    Point getTargetCoordinates();
     // Sets the hanger distance and the drawing area within the resulting safe area.
     // Returns false and leaves the current configuration untouched if the area is invalid.
     bool setDrawingArea(const int topDistance, const DrawingArea area, String &error);
@@ -146,14 +185,28 @@ public:
     void leftStepper(const int dir);
     void rightStepper(const int dir);
     int extendToHome();
+    // Works out the motor steps of the near future. Call as often as possible.
     void runSteppers();
-    float beginLinearTravel(double x, double y, int speed);
+
+    // Speeds and acceleration of the moves to come. Only call while the bot stands still.
+    void setMotion(const MotionSettings &settings);
+    // Appends a straight line to the path. Unless settle() is called, the bot expects more to come and
+    // may wait for that before it sets off. Only call if canQueueMove(). Throws if the target is invalid.
+    void queueMove(double x, double y, bool drawing);
+    // False while the bot knows enough of the path to go at full speed. Moves are only taken when they
+    // are needed, so that the path can still change.
+    bool canQueueMove();
+    // Tells that no more moves follow for now. True once the bot has stopped.
+    bool settle();
+    // Moves the pen in a straight line from standstill. Returns how long that takes [s].
+    float beginLinearTravel(double x, double y);
+    // Logs how well the main loop kept up since the last call.
+    void logStats();
 
     // Used for calibration of the esteps.
     void extendBelts(int distanceMm);
 
     Point getHomeCoordinates();
-    void disableMotors();
 };
 
 #endif

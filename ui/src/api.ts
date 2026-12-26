@@ -1,5 +1,6 @@
 import type { BackendState, DrawingArea, Rect, ParkPosition, PenSwapInterval, RunMeta, RunState } from './types'
 import { getSafeArea } from './drawingArea'
+import type { MotionSettings } from './motion'
 
 // ---------------------------------------------------------------------------
 // Mock mode — activated automatically in dev when no backend is reachable
@@ -327,13 +328,16 @@ export const postMotorCommand = (command: string): Promise<void> =>
  *  penSwap: when Mural stops by itself to have its pen swapped.
  *  layer: the multicolor run's layer these commands draw, so Mural records its progress. */
 export const run = (
-  speed: number,
+  motion: MotionSettings,
   park: ParkPosition,
   penSwap: PenSwapInterval,
   layer?: string,
 ): Promise<BackendState> =>
   post('/run', {
-    speed: String(speed),
+    drawSpeed: String(motion.drawSpeed),
+    travelSpeed: String(motion.travelSpeed),
+    acceleration: String(motion.acceleration),
+    cornerSpeed: String(motion.cornerSpeed),
     park,
     penSwap: penSwap.mode,
     ...(penSwap.mode !== 'off' ? { penSwapEvery: String(penSwap.every) } : {}),

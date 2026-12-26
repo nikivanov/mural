@@ -1,6 +1,7 @@
 import { Command } from "./types";
 
-export function trimCommands<T extends Command>(commands: T[], precision = 1): Command[] {
+// Mural slows down for corners, and rounding any coarser than this makes smooth curves look jagged to it.
+export function trimCommands<T extends Command>(commands: T[], precision = 2): Command[] {
     return commands.map(cmd => {
         if (typeof cmd === 'string') {
             return cmd;

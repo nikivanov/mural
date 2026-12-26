@@ -49,7 +49,8 @@ class Runner {
     Task* getNextTask();
     Task* getNextFileTask();
     void finish();
-    Task* currentTask;
+    Task* currentTask;      // NULL between two tasks
+    bool taskStarted = false;
     bool stopped;
     JobType job = None;
     File openedFile;
@@ -58,7 +59,6 @@ class Runner {
     Movement::Point startPosition;
     Movement::Point targetPosition;
     int progress;
-    int speed;
     ParkPosition park = ParkHome;
     // Height of the drawing being drawn, from its commands file [mm]
     double drawingHeight = 0;
@@ -93,7 +93,7 @@ class Runner {
     Runner(Movement *movement, Pen *pen, Display *display);
     // Draws the commands uploaded to the SD card. Throws if the file is missing or malformed.
     // Once the drawing is finished Mural moves to park, then onDone is called from run().
-    void start(int speed, ParkPosition park = ParkHome, PenSwapInterval swapInterval = PenSwapInterval(),
+    void start(const MotionSettings &motion, ParkPosition park = ParkHome, PenSwapInterval swapInterval = PenSwapInterval(),
                std::function<void()> onDone = nullptr);
     // Draws an L-shaped mark of armLength mm pointing inwards at each corner of rect,
     // which is in drawing-area coordinates and must already lie inside the area.
@@ -103,8 +103,9 @@ class Runner {
     bool isRunning();
     JobType getJob();
     int getProgress();
-    // Swaps the pen as soon as the current move ends, even in the middle of a line. False if
-    // Mural isn't drawing or is already swapping the pen. Safe to call from a web request.
+    // Swaps the pen as soon as the moves Mural has already planned end, usually just the current one,
+    // even in the middle of a line. False if Mural isn't drawing or is already swapping the pen.
+    // Safe to call from a web request.
     bool requestPenSwap();
     // Carries on drawing once the pen is swapped. Safe to call from a web request.
     void resumeAfterPenSwap();

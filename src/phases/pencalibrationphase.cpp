@@ -32,7 +32,7 @@ void PenCalibrationPhase::handleCommand(AsyncWebServerRequest *request) {
         }
 
         Serial.printf("Moving pen calibration to %.1f, %.1f\n", current.x, newY);
-        auto moveTime = movement->beginLinearTravel(current.x, newY, printSpeedSteps);
+        auto moveTime = movement->beginLinearTravel(current.x, newY);
         display->showCalibration(current.x, newY);
         request->send(200, "text/plain", String(int(ceil(moveTime)) + 1));
     } catch (...) {

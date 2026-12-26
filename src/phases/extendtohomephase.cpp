@@ -1,5 +1,10 @@
 #include "extendtohomephase.h"
 void ExtendToHomePhase::extendToHome(AsyncWebServerRequest *request) {
+    // Would forget where the belts are on the way
+    if (movement->isMoving()) {
+        request->send(409, "text/plain", "Wait for Mural to stop moving");
+        return;
+    }
     auto moveTime = movement->extendToHome() + 1; // extra second of waiting for good measure
     request->send(200, "text/plain", String(moveTime));
 }

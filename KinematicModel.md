@@ -133,7 +133,13 @@ In the static state the resulting torque is zero, so
 
 $T_R - T_L + T_m \stackrel{!}{=} 0$
 
-, and the implementation searches numerically for a $\gamma$ which fulfills this condition.
+. As $\tan(\gamma) \cdot \cos(\gamma) = \sin(\gamma)$, $\alpha = \varphi_L - \gamma$ and $\beta = \varphi_R + \gamma$, expanding the
+sines leaves only terms with $\sin(\gamma)$ and $\cos(\gamma)$, and the condition can be solved directly:
+
+$\tan(\gamma) = \frac{s_L \cdot (F_L \cdot \sin(\varphi_L) - F_R \cdot \sin(\varphi_R))}{s_L \cdot (F_L \cdot \cos(\varphi_L) + F_R \cdot \cos(\varphi_R)) + d_m \cdot F_G}$
+
+An exact solution matters: the belt lengths are computed every few milliseconds while the bot moves, so any
+jump in $\gamma$ would make the motors jump, too.
 
 ## Tangent Points given Pen Location
 

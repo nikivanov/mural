@@ -190,11 +190,12 @@ void WorkspacePhase::run(AsyncWebServerRequest *request) {
         request->send(409, "text/plain", "Upload a drawing first");
         return;
     }
-    int speed = printSpeedSteps;
-    if (request->hasParam("speed", true)) {
-        speed = request->getParam("speed", true)->value().toInt();
-        speed = max(300, min(3000, speed));
-    }
+    // Whatever is missing keeps its default. The runner limits them to what Mural can do.
+    MotionSettings motion;
+    doubleParam(request, "drawSpeed", motion.drawSpeed);
+    doubleParam(request, "travelSpeed", motion.travelSpeed);
+    doubleParam(request, "acceleration", motion.acceleration);
+    doubleParam(request, "cornerSpeed", motion.cornerSpeed);
     Runner::ParkPosition park = Runner::ParkHome;
     if (request->hasParam("park", true) && !Runner::parseParkPosition(request->getParam("park", true)->value(), park)) {
         request->send(400, "text/plain", "Unknown park position");
@@ -237,7 +238,7 @@ void WorkspacePhase::run(AsyncWebServerRequest *request) {
         };
     }
     try {
-        runner->start(speed, park, swapInterval, onDone);
+        runner->start(motion, park, swapInterval, onDone);
     } catch (...) {
         if (layer.length() > 0) {
             RunStore::layerNotStarted(layer);
