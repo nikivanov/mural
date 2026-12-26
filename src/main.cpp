@@ -3,7 +3,6 @@
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <FS.h>
-#include <LittleFS.h>
 #include <SPI.h>
 #include <SD.h>
 #include <Wire.h>
@@ -19,6 +18,7 @@
 #include "drawingareastore.h"
 #include "runstore.h"
 #include "chunkedupload.h"
+#include "webui.h"
 
 AsyncWebServer server(80);
 
@@ -66,11 +66,6 @@ void setup()
 #endif
     delay(10);
     Serial.begin(115200);
-
-    if (!LittleFS.begin(true)) {
-        Serial.println("An Error has occurred while mounting LittleFS");
-        return;
-    }
 
     display = new Display();
     display->showStarting();
@@ -142,7 +137,7 @@ void setup()
     runner = new Runner(movement, pen, display);
     Serial.println("Initialized runner");
 
-    server.serveStatic("/", LittleFS, "/www/").setDefaultFile("index.html").setCacheControl("no-cache");
+    server.addHandler(new WebUiHandler());
 
     server.on("/command", HTTP_POST, [](AsyncWebServerRequest *request)
               { phaseManager->getCurrentPhase()->handleCommand(request); });

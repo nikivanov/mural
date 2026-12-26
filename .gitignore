@@ -1,5 +1,6 @@
 .pio
 data/www/*
+src/webuiassets.cpp
 node_modules
 worker/package-lock.json
 worker/dist
