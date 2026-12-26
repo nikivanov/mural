@@ -1,0 +1,91 @@
+name: Release firmware
+
+# Builds the branch picked under "Use workflow from" and offers it to every Mural on the channel.
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Channel
+        type: choice
+        options: [experimental, stable]
+        default: experimental
+      version:
+        description: Version, e.g. 2.3.0 or 2.4.0-exp.1
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# One release at a time: they all update channels.ini
+concurrency:
+  group: release-firmware
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The PlatformIO envs, which are also the board ids in src/board.h
+        board: [fluidnc, mks_dlc32]
+    env:
+      MURAL_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        run: |
+          [[ "$MURAL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || {
+            echo "::error::Use a version like 2.3.0 or 2.4.0-exp.1"
+            exit 1
+          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            worker/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ matrix.board }}-${{ hashFiles('platformio.ini') }}
+      - name: Install dependencies
+        # The worker only needs its native modules for tests, so nothing has to be compiled
+        run: |
+          npm ci --prefix worker --ignore-scripts
+          npm ci --prefix ui
+          pip install platformio
+      - name: Build
+        run: pio run -e ${{ matrix.board }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.board }}
+          path: .pio/build/${{ matrix.board }}/firmware.bin
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: firmware
+      - name: Publish
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+          TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/publish_firmware.py \
+            --channel "$CHANNEL" --version "$VERSION" --source "$GITHUB_SHA" \
+            --remote "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" \
+            --firmware firmware

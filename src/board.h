@@ -8,9 +8,14 @@
 // on the MKS DLC32 it must match the driver DIP switches (TMC2209 standalone: all OFF = 1/8).
 constexpr int MICROSTEPS = 8;
 
+// BOARD_ID picks the firmware an update downloads: it's the PlatformIO env, which the release
+// workflow uses in channels.ini and in the path of the binary.
+
 #if defined(MURAL_BOARD_FLUIDNC)
 
 #define MURAL_HAS_TMC_UART 1
+
+constexpr const char *BOARD_ID = "fluidnc";
 
 constexpr int LEFT_STEP_PIN = 14;
 constexpr int LEFT_DIR_PIN = 12;
@@ -47,6 +52,8 @@ constexpr int SD_CS_PIN = 5;
 #elif defined(MURAL_BOARD_MKS_DLC32)
 
 #define MURAL_HAS_TMC_UART 0
+
+constexpr const char *BOARD_ID = "mks_dlc32";
 
 // STEP/DIR/EN for all drivers go through a single 74HC595 (U3). OE is tied low and MR high,
 // so its outputs are random until the first latch; see ShiftRegister::begin().

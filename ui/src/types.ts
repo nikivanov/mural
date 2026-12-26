@@ -121,6 +121,36 @@ export interface RunState {
   resumed: boolean
 }
 
+/** The firmware running on Mural, the updates it found and how installing one is going */
+export interface FirmwareState {
+  /** "dev" for local builds */
+  version: string
+  /** The channel Mural gets updates from */
+  channel: string
+  status: 'idle' | 'installing' | 'failed'
+  /** Of the install, 0-100 */
+  progress: number
+  /** Why the install failed */
+  error: string
+  /** How looking for updates on GitHub is going */
+  check: 'checking' | 'done' | 'failed'
+  checkError: string
+  /** The channel has a newer version for this Mural */
+  available: boolean
+  /** As of the last check that worked */
+  channels: FirmwareChannel[]
+}
+
+export interface FirmwareChannel {
+  id: string
+  name: string
+  version: string
+  /** Compared to the installed version; unknown for local builds */
+  order: 'newer' | 'same' | 'older' | 'unknown'
+  /** There's a build for this Mural's controller board */
+  forThisBoard: boolean
+}
+
 /** Internal UI phase — extends backend phases with SVG pipeline sub-states */
 export type UiPhase =
   | 'loading'

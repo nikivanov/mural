@@ -83,6 +83,11 @@ void Display::showPenSwap() {
     drawLines(lines, 2);
 }
 
+void Display::showUpdating(int progress) {
+    String lines[] = {"Updating firmware", "Keep power on  " + String(progress) + "%"};
+    drawLines(lines, 2);
+}
+
 void Display::showNoCard() {
     String lines[] = {"NO CARD"};
     drawLines(lines, 1);

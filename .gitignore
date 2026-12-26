@@ -1,8 +1,8 @@
 .pio
 data/www/*
 src/webuiassets.cpp
+src/firmwareversion.cpp
 node_modules
-worker/package-lock.json
 worker/dist
 worker/dist_packed
 worker/svgs/*

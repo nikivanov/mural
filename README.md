@@ -20,6 +20,33 @@ Here's how the image is prepared and drawn:
 
 ![image_positioning](/images/doc/muralbot_image_positioning.svg)
 
+## Firmware Updates
+
+When Mural starts, and every few hours while it isn't set up, it looks for new firmware on GitHub. The update icon on the first page shows a green dot when the channel it follows has a newer version. Installing downloads that version into Mural's second app slot, checks its hash and restarts. If the new version doesn't manage to start, Mural goes back to the previous one. All of this needs Mural to be on WiFi rather than running its own hotspot.
+
+To release a version, run the [Release firmware](https://github.com/nikivanov/mural/actions/workflows/release-firmware.yml) workflow: pick the branch to build, the channel (`stable` or `experimental`) and a version such as `2.3.0` or `2.4.0-exp.1`. It builds every board and pushes to these branches, which nothing else should be committed to:
+
+- `firmware-<channel>` holds `firmware/<board>/firmware.bin` and is replaced on every release.
+- `firmware-channels` holds `channels.ini`, with a section for each channel:
+
+```ini
+[stable]
+name = Stable
+; Where the binaries are. The commit is what gets downloaded.
+branch = firmware-stable
+commit = ...
+version = 2.3.0
+; The commit the firmware was built from
+source = ...
+; For each board, named after its PlatformIO env
+fluidnc.size = 1773616
+fluidnc.sha256 = ...
+```
+
+To add a channel, add it to the workflow's `channel` options and release to it. Mural lists every channel in the file, up to 8.
+
+Mural only trusts the certificate authorities in `src/githubroots.h` when it connects to GitHub.
+
 ## Mural's Kinematic Model
 
 Please find the kinematic model [here](KinematicModel.md).

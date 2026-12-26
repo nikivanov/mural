@@ -6,6 +6,8 @@ import { showErrorAlert } from '../components/AlertModal'
 import { Card } from '../components/Card'
 import { Button } from '../components/Button'
 import { ToolsModal } from '../components/ToolsModal'
+import { UpdateModal } from '../components/UpdateModal'
+import { useFirmware } from '../hooks/useFirmware'
 
 interface Props {
   onDone: (state: BackendState) => void
@@ -22,6 +24,14 @@ export function SelectDrawingAreaScreen({ onDone, onCreate, onEdit, beforeUse, o
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [toolsOpen, setToolsOpen] = useState(false)
+  const [updateOpen, setUpdateOpen] = useState(false)
+  const [firmware, setFirmware] = useFirmware(!onBack)
+  const updating = firmware?.status === 'installing'
+
+  // Shows an install that was already going when the page opened
+  useEffect(() => {
+    if (updating) setUpdateOpen(true)
+  }, [updating])
 
   useEffect(() => {
     listDrawingAreas()
@@ -61,15 +71,30 @@ export function SelectDrawingAreaScreen({ onDone, onCreate, onEdit, beforeUse, o
 
   return (
     <>
-      {/* The tools jog the motors, which is only allowed before the bot is homed */}
+      {/* The tools jog the motors, which is only allowed before the bot is homed. Updating restarts
+          Mural, so it's only offered here too. */}
       {!onBack && (
-        <button
-          onClick={() => setToolsOpen(true)}
-          className="fixed top-4 right-4 text-gray-400 hover:text-gray-200 transition-colors text-2xl leading-none z-10"
-          aria-label="Open tools"
-        >
-          ⚙
-        </button>
+        <div className="fixed top-4 right-4 flex items-center gap-4 z-10">
+          <button
+            onClick={() => setUpdateOpen(true)}
+            className="relative text-gray-400 hover:text-gray-200 transition-colors"
+            aria-label={firmware?.available ? 'Firmware update available' : 'Firmware update'}
+          >
+            <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3v12M7 10l5 5 5-5M4 20h16" />
+            </svg>
+            {firmware?.available && (
+              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-gray-950" />
+            )}
+          </button>
+          <button
+            onClick={() => setToolsOpen(true)}
+            className="text-gray-400 hover:text-gray-200 transition-colors text-2xl leading-none"
+            aria-label="Open tools"
+          >
+            ⚙
+          </button>
+        </div>
       )}
 
       <Card title="Drawing Area" subtitle="Choose where on the wall Mural is allowed to draw">
@@ -132,6 +157,7 @@ export function SelectDrawingAreaScreen({ onDone, onCreate, onEdit, beforeUse, o
         )}
       </Card>
 
+      {updateOpen && <UpdateModal firmware={firmware} onFirmware={setFirmware} onClose={() => setUpdateOpen(false)} />}
       <ToolsModal isOpen={toolsOpen} onClose={() => setToolsOpen(false)} />
     </>
   )

@@ -1,4 +1,4 @@
-import type { BackendState, DrawingArea, Rect, ParkPosition, PenSwapInterval, RunMeta, RunState } from './types'
+import type { BackendState, DrawingArea, FirmwareChannel, FirmwareState, Rect, ParkPosition, PenSwapInterval, RunMeta, RunState } from './types'
 import { getSafeArea } from './drawingArea'
 
 // ---------------------------------------------------------------------------
@@ -14,6 +14,56 @@ let _mockAreas: DrawingArea[] = [
   { name: 'Whole wall', topDistance: 1667, x: 0, y: 0, width: 1000, maxHeight: null },
   { name: 'Poster', topDistance: 1667, x: 250, y: 100, width: 500, maxHeight: 700 },
 ]
+
+// Survives a page reload, which ends a mock update
+const MOCK_FIRMWARE_KEY = 'muralMockFirmware'
+let _mockFirmware = { version: '2.0.0', channel: 'stable', status: 'idle' as FirmwareState['status'], progress: 0, checking: true }
+Object.assign(_mockFirmware, JSON.parse(sessionStorage.getItem(MOCK_FIRMWARE_KEY) ?? '{}'))
+
+function mockFirmwareState(): FirmwareState {
+  const { version, channel, status, progress, checking } = _mockFirmware
+  const releases = [
+    { id: 'stable', name: 'Stable', version: '2.3.0' },
+    { id: 'experimental', name: 'Experimental', version: '2.4.0-exp.1' },
+  ]
+  const channels = releases.map((r): FirmwareChannel => {
+    // Good enough for these versions
+    const order = version === 'dev' ? 'unknown' : r.version === version ? 'same' : r.version > version ? 'newer' : 'older'
+    return { ...r, order, forThisBoard: true }
+  })
+  return {
+    version, channel, status, progress, error: '',
+    check: checking ? 'checking' : 'done',
+    checkError: '',
+    available: !checking && channels.some((c) => c.id === channel && c.order === 'newer'),
+    channels: checking ? [] : channels,
+  }
+}
+
+function updateMockFirmware(changes: Partial<typeof _mockFirmware>): FirmwareState {
+  _mockFirmware = { ..._mockFirmware, ...changes }
+  const { version, channel } = _mockFirmware
+  sessionStorage.setItem(MOCK_FIRMWARE_KEY, JSON.stringify({ version, channel }))
+  return mockFirmwareState()
+}
+
+function startMockCheck(): FirmwareState {
+  setTimeout(() => updateMockFirmware({ checking: false }), 1000)
+  return updateMockFirmware({ checking: true })
+}
+
+function startMockInstall(version: string) {
+  updateMockFirmware({ status: 'installing', progress: 0 })
+  const iv = setInterval(() => {
+    const progress = _mockFirmware.progress + 25
+    if (progress <= 100) {
+      updateMockFirmware({ progress })
+      return
+    }
+    clearInterval(iv)
+    updateMockFirmware({ status: 'idle', progress: 0, version })
+  }, 600)
+}
 
 // The mock forgets everything on a page reload, which makes a reload act like a Mural restart.
 // The run survives it, like it survives a restart on the SD card.
@@ -41,6 +91,7 @@ async function loadMockRun() {
 export async function enableMockMode(state: BackendState) {
   _mockMode = true
   _mockState = state
+  startMockCheck()
   await loadMockRun()
 }
 
@@ -495,6 +546,44 @@ export async function uploadRunSource(blob: Blob, onUploadProgress: (pct: number
     return
   }
   await uploadChunked('/uploadRunSource', blob, onUploadProgress)
+}
+
+// Mural goes away without closing its connections when it restarts
+const FIRMWARE_TIMEOUT_MS = 5000
+
+/** The firmware running on Mural, the updates it found and the state of an install */
+export async function getFirmware(): Promise<FirmwareState> {
+  if (_mockMode) return mockDelay(mockFirmwareState())
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), FIRMWARE_TIMEOUT_MS)
+  try {
+    const res = await fetch('/firmware', { signal: controller.signal })
+    if (!res.ok) throw new Error(`/firmware failed: ${res.status}`)
+    return (await res.json()) as FirmwareState
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function setUpdateChannel(channel: string): Promise<FirmwareState> {
+  if (_mockMode) return mockDelay(updateMockFirmware({ channel }))
+  return post<FirmwareState>('/setUpdateChannel', { channel })
+}
+
+/** Has Mural look for updates now. Follow it with getFirmware. */
+export async function checkForUpdates(): Promise<FirmwareState> {
+  if (_mockMode) return mockDelay(startMockCheck())
+  return post<FirmwareState>('/checkForUpdates')
+}
+
+/** Has Mural install its channel's firmware, which has to be this version, and restart. Follow it
+ *  with getFirmware. */
+export async function installFirmware(version: string): Promise<FirmwareState> {
+  if (_mockMode) {
+    startMockInstall(version)
+    return mockDelay(mockFirmwareState())
+  }
+  return post<FirmwareState>('/installFirmware', { version })
 }
 
 export function downloadCommands(

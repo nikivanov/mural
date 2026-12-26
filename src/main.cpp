@@ -19,6 +19,9 @@
 #include "runstore.h"
 #include "chunkedupload.h"
 #include "webui.h"
+#include "firmwareupdate.h"
+#include "AsyncJson.h"
+#include "ArduinoJson.h"
 
 AsyncWebServer server(80);
 
@@ -48,7 +51,36 @@ bool rejectIfBusy(AsyncWebServerRequest *request) {
         request->send(409, "text/plain", "Mural is busy");
         return true;
     }
+    if (FirmwareUpdate::isInstalling()) {
+        request->send(409, "text/plain", "Mural is updating its firmware");
+        return true;
+    }
     return false;
+}
+
+bool isBeforeSetup() {
+    return strcmp(phaseManager->getCurrentPhase()->getName(), "SelectDrawingArea") == 0;
+}
+
+// Updating restarts Mural, which loses its position, so it's only offered before setup
+bool rejectUnlessUpdatable(AsyncWebServerRequest *request) {
+    if (rejectIfBusy(request)) return true;
+    if (!isBeforeSetup()) {
+        request->send(409, "text/plain", "The firmware can only be updated from the first page. Restart Mural to get back to it.");
+        return true;
+    }
+    return false;
+}
+
+void sendFirmwareStatus(AsyncWebServerRequest *request) {
+    AsyncResponseStream *response = request->beginResponseStream("application/json");
+    // Browsers may otherwise reuse an answer from before the update
+    response->addHeader("Cache-Control", "no-store");
+    DynamicJsonBuffer jsonBuffer;
+    JsonObject &root = jsonBuffer.createObject();
+    FirmwareUpdate::writeStatusJson(root);
+    root.printTo(*response);
+    request->send(response);
 }
 
 const char *HOTSPOT_SSID = "Mural";
@@ -79,6 +111,7 @@ void setup()
     Serial.println("Initialized SD card");
 
     RunStore::load();
+    FirmwareUpdate::begin();
 
     // Consume the flag so any later restart goes back to the normal WiFi flow
     bool hotspotMode = hotspotBootFlag == HOTSPOT_BOOT_MAGIC;
@@ -109,6 +142,8 @@ void setup()
         wifiManager.setWebServerCallback(serverCallback);
         wifiManager.setAPCallback([](WiFiManager*) {
             display->showHotspot();
+            // Setting up WiFi ends in a restart, which mustn't undo an update
+            FirmwareUpdate::confirmRunningFirmware();
         });
 
         display->showConnecting();
@@ -279,6 +314,37 @@ void setup()
         request->send(SD, RunStore::SOURCE_PATH, "application/octet-stream");
     });
 
+    // Firmware updates, see FirmwareUpdate
+    server.on("/firmware", HTTP_GET, sendFirmwareStatus);
+
+    server.on("/setUpdateChannel", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (!request->hasParam("channel", true) || !FirmwareUpdate::setChannel(request->getParam("channel", true)->value())) {
+            request->send(400, "text/plain", "Failed to save the update channel");
+            return;
+        }
+        sendFirmwareStatus(request);
+    });
+
+    server.on("/checkForUpdates", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (rejectUnlessUpdatable(request)) return;
+        FirmwareUpdate::startCheck();
+        sendFirmwareStatus(request);
+    });
+
+    server.on("/installFirmware", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (rejectUnlessUpdatable(request)) return;
+        if (!request->hasParam("version", true)) {
+            request->send(400, "text/plain", "version is required");
+            return;
+        }
+        String error;
+        if (!FirmwareUpdate::requestInstall(request->getParam("version", true)->value(), error)) {
+            request->send(400, "text/plain", error);
+            return;
+        }
+        sendFirmwareStatus(request);
+    });
+
     server.onNotFound(notFound);
 
     Serial.println("Finished setting up the server");
@@ -287,6 +353,8 @@ void setup()
 
     server.begin();
     Serial.println("Server started");
+    FirmwareUpdate::confirmRunningFirmware();
+    FirmwareUpdate::startCheck();
 
     if (hotspotMode) {
         display->showHotspotReady(ipAddress);
@@ -300,4 +368,5 @@ void loop()
     movement->runSteppers();
     runner->run();
     phaseManager->getCurrentPhase()->loopPhase();
+    FirmwareUpdate::loop(display, !movement->isMoving() && isBeforeSetup());
 }
