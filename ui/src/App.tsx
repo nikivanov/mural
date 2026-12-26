@@ -25,6 +25,7 @@ import { DrawingPreviewScreen } from './screens/DrawingPreviewScreen'
 import { UploadProgressScreen } from './screens/UploadProgressScreen'
 import { ReadyToDrawScreen } from './screens/ReadyToDrawScreen'
 import { DrawingScreen } from './screens/DrawingScreen'
+import { PenSwapScreen } from './screens/PenSwapScreen'
 
 // Survive a page reload in the middle of setup, so the user still gets back to what they asked for
 const PENDING_KEY = 'muralPendingAction'
@@ -43,6 +44,11 @@ const ACTION_VERBS: Record<BotAction, string> = {
 
 function sameArea(a: DrawingArea, b: DrawingArea): boolean {
   return a.topDistance === b.topDistance && a.x === b.x && a.y === b.y && a.width === b.width && a.maxHeight === b.maxHeight
+}
+
+/** Mural is in the middle of a drawing or marking job, including when it's parked for a pen swap */
+function isDrawing(s: BackendState): boolean {
+  return s.phase === 'Drawing' || s.phase === 'PenSwap'
 }
 
 export default function App() {
@@ -108,7 +114,7 @@ export default function App() {
   function enterState(s: BackendState) {
     setBackendState(s)
     // While Mural draws, the SD card must not be read: restore once the layer is done
-    if (s.run && s.run.meta.id !== localRunIdRef.current && s.phase !== 'Drawing') {
+    if (s.run && s.run.meta.id !== localRunIdRef.current && !isDrawing(s)) {
       handleSavedRun(s)
       return
     }
@@ -509,7 +515,7 @@ export default function App() {
   function handleDrawingState(s: BackendState) {
     setBackendState(s)
     if (s.phase !== 'Drawing') {
-      handleLayerFinished(s)
+      if (!isDrawing(s)) handleLayerFinished(s)
       enterState(s)
     }
   }
@@ -665,6 +671,8 @@ export default function App() {
     case 'ReadyToDraw':
       currentScreen = (
         <ReadyToDrawScreen
+          state={backendState!}
+          commands={drawing!.commands}
           layer={drawing?.runMeta && drawing.channel ? drawing.channel : undefined}
           onStarted={handleDrawStarted}
           onBack={() => setUiPhase('Workspace')}
@@ -673,6 +681,9 @@ export default function App() {
       break
     case 'Drawing':
       currentScreen = <DrawingScreen state={backendState!} onState={handleDrawingState} />
+      break
+    case 'PenSwap':
+      currentScreen = <PenSwapScreen state={backendState!} onState={enterState} />
       break
     default:
       currentScreen = (

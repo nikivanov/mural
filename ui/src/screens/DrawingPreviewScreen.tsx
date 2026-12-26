@@ -1,18 +1,19 @@
-import { useState, useEffect } from 'react'
-import type { AcceptedDrawing, BackendState, Rect, RunState } from '../types'
+import { useState, useEffect, useMemo } from 'react'
+import type { AcceptedDrawing, BackendState, Rect, RenderResult, RunState } from '../types'
 import { getDrawnBounds } from '../bounds'
 import type { SvgState } from '../svgControl'
 import type { RasterImageState } from '../rasterControl'
 import { jsonToPreviewDataUrl, channelsToPreviewDataUrl, getRenderedHeight } from '../svgControl'
 import { getRasterRenderedHeight } from '../rasterControl'
-import { type RendererDefinition, type RendererParamLeaf, type RendererParamValue } from '../renderers/index'
+import { getLayerChannels, type RendererChannel, type RendererDefinition, type RendererParamLeaf, type RendererParamValue } from '../renderers/index'
+import { upgradeInfillParams } from '../renderers/infill'
 import { useWorkerRenderer } from '../hooks/useWorkerRenderer'
 import { Card } from '../components/Card'
 import { Slider } from '../components/Slider'
 import { Button } from '../components/Button'
 import { AreaDiagram } from '../components/AreaDiagram'
 import { getActiveArea, getPlacedHeight } from '../drawingArea'
-import { buildRunMeta } from '../run'
+import { buildRunMeta, MAX_RUN_LAYERS } from '../run'
 
 
 interface Props {
@@ -42,6 +43,13 @@ function defaultParams(renderer: RendererDefinition): Record<string, RendererPar
 
 /** Picker value that shows every channel together; preview only, it can't be drawn */
 const ALL_CHANNELS = 'all'
+
+/** The channels a renderer with dynamic channels drew, in drawing order */
+function channelsFromResult(renderer: RendererDefinition, result: RenderResult): RendererChannel[] {
+  const rcs = result.channels ?? []
+  const described = getLayerChannels(renderer, rcs.map((c) => c.id))
+  return described.map((c, i) => ({ ...c, color: rcs[i].color ?? c.color }))
+}
 
 function unionBounds(rects: (Rect | null)[]): Rect | null {
   const present = rects.filter((r): r is Rect => r !== null)
@@ -114,10 +122,10 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, ru
   const locked = !!run
   const [params, setParams] = useState<Record<string, RendererParamValue>>(() => {
     const defaults = defaultParams(renderer)
-    if (run) return { ...defaults, ...run.meta.params }
+    if (run) return { ...defaults, ...renderer.runDefaults, ...upgradeInfillParams(run.meta.params) }
     try {
       const saved = localStorage.getItem(`muralParams_${renderer.id}`)
-      if (saved) return { ...defaults, ...JSON.parse(saved) }
+      if (saved) return { ...defaults, ...upgradeInfillParams(JSON.parse(saved)) }
     } catch {}
     return defaults
   })
@@ -133,12 +141,33 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, ru
 
   // Multi-channel renderers: which channel to preview and draw. Not a render param, so
   // switching never re-renders.
-  const channels = renderer.channels ?? null
+  // Renderers with dynamic channels (one per color) report them with each result. The last ones
+  // stay shown while rendering again, so the picker doesn't jump; a run starts with its layers.
+  const dynamic = !!renderer.dynamicChannels
+  const resultChannels = useMemo(
+    () => (dynamic && result?.channels ? channelsFromResult(renderer, result) : null),
+    [dynamic, renderer, result],
+  )
+  const [lastResultChannels, setLastResultChannels] = useState<RendererChannel[] | null>(() =>
+    dynamic && run ? getLayerChannels(renderer, run.layers) : null,
+  )
+  useEffect(() => {
+    if (resultChannels) setLastResultChannels(resultChannels)
+  }, [resultChannels])
+  const channels = renderer.channels ?? (dynamic ? resultChannels ?? lastResultChannels ?? [] : null)
   const [channelId, setChannelId] = useState<string>(() => {
-    if (initialChannel && channels?.some((c) => c.id === initialChannel)) return initialChannel
+    // Dynamic channels aren't known until the first render: checked once they are
+    const known = (id: string) => dynamic || !!channels?.some((c) => c.id === id)
+    if (initialChannel && known(initialChannel)) return initialChannel
     const saved = localStorage.getItem(`muralChannel_${renderer.id}`)
-    return saved && channels?.some((c) => c.id === saved) ? saved : ALL_CHANNELS
+    return saved && known(saved) ? saved : ALL_CHANNELS
   })
+  // Other settings can merge colors differently, so the chosen layer may be gone
+  useEffect(() => {
+    if (resultChannels && channelId !== ALL_CHANNELS && !resultChannels.some((c) => c.id === channelId)) {
+      setChannelId(ALL_CHANNELS)
+    }
+  }, [resultChannels, channelId])
   const selectedChannel = channels?.find((c) => c.id === channelId) ?? null
   const channelResult = selectedChannel ? result?.channels?.find((c) => c.id === selectedChannel.id) ?? null : null
   // What the status row describes: one channel, or for "All" every channel's totals
@@ -146,6 +175,10 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, ru
   const mustPickChannel = !!channels && !selectedChannel
   // A channel can come out empty, e.g. no yellow anywhere in the image
   const emptyChannel = !!channelResult && channelResult.drawDistance === 0
+  // Layers with strokes: what a new run would save
+  const drawnLayerCount = result?.channels?.filter((c) => c.drawDistance > 0).length ?? 0
+  const tooManyLayers = dynamic && !run && drawnLayerCount > MAX_RUN_LAYERS
+  const nothingToDraw = dynamic && !!result && drawnLayerCount === 0
 
   // The worker returns the drawing placed in the drawing area: full area width,
   // and no taller than the area's max height.
@@ -327,10 +360,11 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, ru
       )}
 
       {/* Channel picker for multi-pass renderers */}
-      {channels && (
+      {channels && channels.length > 0 && (
         // Buttons sized by their labels, spare room shared out; on phones the swatch sits
-        // above the label so the whole row fits even on a 320 px screen
-        <div className="flex rounded-xl border border-gray-700 bg-gray-800 p-0.5 gap-0.5 sm:p-1 sm:gap-1" role="radiogroup" aria-label="Channel">
+        // above the label so the whole row fits even on a 320 px screen. One per color can be
+        // many more than fit in a row.
+        <div className={`flex ${dynamic ? 'flex-wrap' : ''} rounded-xl border border-gray-700 bg-gray-800 p-0.5 gap-0.5 sm:p-1 sm:gap-1`} role="radiogroup" aria-label="Channel">
           {[{ id: ALL_CHANNELS, label: 'All', color: null as string | null }, ...channels].map((c) => {
             const active = c.id === channelId
             return (
@@ -345,7 +379,7 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, ru
                   <span className="inline-block w-3 h-3 rounded-full shrink-0" style={{ background: c.color }} />
                 ) : (
                   <span className="inline-flex w-3 h-3 rounded-full overflow-hidden shrink-0">
-                    {channels.map((ch) => <span key={ch.id} className="flex-1" style={{ background: ch.color }} />)}
+                    {channels.slice(0, 8).map((ch) => <span key={ch.id} className="flex-1" style={{ background: ch.color }} />)}
                   </span>
                 )}
                 {c.label}
@@ -356,10 +390,20 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, ru
         </div>
       )}
 
+      {dynamic && result?.sourceColorCount != null && !isRendering && (
+        <ColorSummary
+          sourceColorCount={result.sourceColorCount}
+          layerCount={drawnLayerCount}
+          members={channelResult?.members}
+        />
+      )}
+
       {/* Status row — always present to prevent layout shift */}
       <p className="text-center text-xs 2xl:text-sm text-gray-400 min-h-[1rem]">
         {isRendering
           ? (status || 'Rendering…')
+          : nothingToDraw
+          ? 'Nothing to draw: the drawing has no colors other than white.'
           : emptyChannel
           ? 'No strokes for this ink at these settings.'
           : stats
@@ -461,18 +505,52 @@ export function DrawingPreviewScreen({ state, svgState, imageState, renderer, ru
         )
       })()}
 
-      {mustPickChannel && (
+      {mustPickChannel && channels!.length > 0 && (
         <p className="text-center text-xs text-gray-400">
           Pick a channel to draw. Each one is drawn on its own with its marker — lightest first: {channels!.map((c) => c.label).join(', ')}.
         </p>
       )}
 
-      <Button onClick={handleAccept} disabled={mustPickChannel || emptyChannel || !commandsText || !previewUrl || isRendering}>
+      {tooManyLayers && (
+        <p className="text-center text-xs text-red-400">
+          {drawnLayerCount} colors is more than the {MAX_RUN_LAYERS} layers Mural can draw. Raise the merge threshold to
+          merge more of them.
+        </p>
+      )}
+
+      <Button onClick={handleAccept} disabled={mustPickChannel || emptyChannel || tooManyLayers || !commandsText || !previewUrl || isRendering}>
         {selectedChannel ? `Use ${selectedChannel.label} channel` : 'Use this drawing'}
       </Button>
       <Button variant="secondary" onClick={onBack}>
         Back
       </Button>
     </Card>
+  )
+}
+
+/** How the drawing's colors were merged into layers, and which colors the selected layer draws */
+function ColorSummary({ sourceColorCount, layerCount, members }: {
+  sourceColorCount: number
+  layerCount: number
+  members?: string[]
+}) {
+  const merged = !!members && members.length > 1
+  if (sourceColorCount === layerCount && !merged) return null
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-gray-400">
+      {sourceColorCount !== layerCount && (
+        <span>
+          {sourceColorCount} colors merged into {layerCount} {layerCount === 1 ? 'layer' : 'layers'}
+        </span>
+      )}
+      {merged && (
+        <span className="flex items-center gap-1">
+          This layer draws
+          {members!.map((m) => (
+            <span key={m} title={`#${m}`} className="inline-block w-3 h-3 rounded-full border border-gray-600" style={{ background: `#${m}` }} />
+          ))}
+        </span>
+      )}
+    </div>
   )
 }

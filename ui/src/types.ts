@@ -5,6 +5,8 @@ export type Phase =
   | 'PenCalibration'
   | 'Workspace'
   | 'Drawing'
+  /** Parked in the middle of a drawing, waiting for the pen to be swapped */
+  | 'PenSwap'
 
 /** A rectangle in mm */
 export interface Rect {
@@ -55,6 +57,8 @@ export interface BackendState {
   job?: 'draw' | 'mark' | 'none'
   /** Drawing progress, 0-100 */
   progress?: number
+  /** Only while a drawing is running */
+  penSwap?: PenSwapState
   /** Commands have been uploaded since the last restart */
   hasCommands?: boolean
   /** The rectangle whose corners were marked last, in safe-area coordinates (mm) */
@@ -63,6 +67,30 @@ export interface BackendState {
   /** The multicolor run in progress, once one of its layers has started drawing */
   run?: RunState
 }
+
+/** When Mural stops a drawing by itself to have its pen swapped */
+export type PenSwapMode = 'off' | 'distance' | 'time'
+
+export interface PenSwapInterval {
+  mode: PenSwapMode
+  /** distance: meters drawn with the pen down; time: minutes spent drawing */
+  every: number
+}
+
+export interface PenSwapState extends PenSwapInterval {
+  /** due: finishing the line first. moving: on the way to the park position. waiting: parked,
+   *  the phase is PenSwap. returning: on the way back to where the drawing stopped. */
+  status: 'none' | 'due' | 'moving' | 'waiting' | 'returning'
+  /** How much of the interval is used up, in its unit */
+  elapsed: number
+}
+
+/** Where Mural parks for pen swaps and once a drawing is done: home, or a corner or edge midpoint of the
+ *  drawing area. Sent as /run's park parameter. */
+export type ParkPosition =
+  | 'topLeft' | 'topCenter' | 'topRight'
+  | 'middleLeft' | 'home' | 'middleRight'
+  | 'bottomLeft' | 'bottomCenter' | 'bottomRight'
 
 /** What the UI saves on Mural to rebuild a multicolor drawing after a restart or reload.
  *  The firmware stores it as is. */
@@ -135,8 +163,6 @@ export interface DrawingLayer {
   color: string
 }
 
-export type InfillDensity = 0 | 1 | 2 | 3 | 4
-
 export interface RenderResult {
   commands: string[]
   svgJson: string
@@ -145,11 +171,18 @@ export interface RenderResult {
   penLiftCount: number
   /** Multi-channel renderers: one drawing per channel. The top-level distances are their totals. */
   channels?: ChannelResult[]
+  /** Renderers whose layers come from the image's colors: how many distinct colors it draws with,
+   *  before close ones were merged */
+  sourceColorCount?: number
 }
 
 /** One channel of a multi-channel render, drawn as its own job with its own marker */
 export interface ChannelResult {
   id: string
+  /** Renderers whose layers come from the image: the marker color */
+  color?: string
+  /** Renderers whose layers come from the image: the image's colors drawn in this layer (hex, no '#') */
+  members?: string[]
   commands: string[]
   svgJson: string
   distance: number

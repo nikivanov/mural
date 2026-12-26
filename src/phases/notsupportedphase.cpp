@@ -55,6 +55,14 @@ void NotSupportedPhase::markCorners(AsyncWebServerRequest *request) {
     handleNotSupported(request);
 }
 
+void NotSupportedPhase::swapPen(AsyncWebServerRequest *request) {
+    handleNotSupported(request);
+}
+
+void NotSupportedPhase::keepPen(AsyncWebServerRequest *request) {
+    handleNotSupported(request);
+}
+
 const char* NotSupportedPhase::getName() {
     throw std::invalid_argument("should be overridden");
 }

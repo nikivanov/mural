@@ -1,5 +1,5 @@
 import type { BackendState, DrawingArea, RunMeta, RunState } from './types'
-import { RENDERERS, type RendererDefinition, type RendererParamValue } from './renderers/index'
+import { RENDERERS, getLayerChannels, type RendererChannel, type RendererDefinition, type RendererParamValue } from './renderers/index'
 import { parseSvg, type SvgState } from './svgControl'
 import { parseRasterImage, type RasterImageState } from './rasterControl'
 import { showHoldConfirm } from './components/HoldConfirmModal'
@@ -13,6 +13,9 @@ export interface RunInput {
   svgState?: SvgState
   rasterState?: RasterImageState
 }
+
+/** The most layers Mural saves for a run: RunStore::MAX_LAYERS in the firmware */
+export const MAX_RUN_LAYERS = 16
 
 function newRunId(): string {
   // crypto.randomUUID needs a secure context, and Mural is served over plain http
@@ -76,8 +79,13 @@ export function isRunLocked(state: BackendState | null): boolean {
   return !!state?.run
 }
 
+/** Name and color of each of the run's layers, in drawing order */
+export function getRunLayerChannels(run: RunState): RendererChannel[] {
+  return getLayerChannels(findRenderer(run.meta.rendererId), run.layers)
+}
+
 function layerLabel(run: RunState, id: string): string {
-  return findRenderer(run.meta.rendererId)?.channels?.find((c) => c.id === id)?.label ?? id
+  return getRunLayerChannels(run).find((c) => c.id === id)?.label ?? id
 }
 
 function joinLabels(labels: string[]): string {

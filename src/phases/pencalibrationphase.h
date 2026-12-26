@@ -7,7 +7,7 @@
 #include "display.h"
 
 class PenCalibrationPhase : public NotSupportedPhase {
-    private:
+    protected:
     PhaseManager* manager;
     Pen* pen;
     Movement* movement;

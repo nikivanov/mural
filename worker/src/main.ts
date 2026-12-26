@@ -2,9 +2,10 @@ import { renderCommandsToSvgJson } from "./toSvgJson";
 import { renderSvgJsonToCommands } from "./toCommands";
 import { vectorizeImageData } from './vectorizer';
 import { renderRasterZigZag } from './zigzag';
-import { renderCmykZigZag, CmykChannelResult } from './cmykZigzag';
+import { renderCmykZigZag } from './cmykZigzag';
 import { renderFiniteCurve } from './finiteCurve';
-import { InfillDensities, RequestTypes } from "./types";
+import { renderSvgMulticolor } from './svgMulticolor';
+import { RequestTypes } from "./types";
 
 const updateStatusFn = (status: string) => {
     self.postMessage({
@@ -18,6 +19,9 @@ self.onmessage = async (e: MessageEvent<any>) => {
         vectorize(e.data);
     } else if (isRenderSvgRequest(e.data)) {
         await render(e.data);
+    } else if (isRenderSvgMulticolorRequest(e.data)) {
+        const result = renderSvgMulticolor(e.data, updateStatusFn);
+        postChannels(result.channels, { sourceColorCount: result.sourceColorCount });
     } else if (isRenderRasterZigZagRequest(e.data)) {
         renderZigZag(e.data);
     } else if (isRenderCmykZigZagRequest(e.data)) {
@@ -89,13 +93,16 @@ function renderZigZag(request: RequestTypes.RenderRasterZigZagRequest) {
     });
 }
 
-function postChannels(channels: CmykChannelResult[]) {
+type ChannelResult = { commands: string[], svgJson: string, distance: number, drawDistance: number, penLiftCount: number };
+
+function postChannels(channels: ChannelResult[], extra: Record<string, unknown> = {}) {
     // The top-level fields describe all channels together; each channel is drawn on its own.
     self.postMessage({
         type: "renderer",
         payload: {
-            commands: channels[0].commands,
-            svgJson: channels[0].svgJson,
+            ...extra,
+            commands: channels[0]?.commands ?? [],
+            svgJson: channels[0]?.svgJson ?? '',
             distance: +channels.reduce((sum, c) => sum + c.distance, 0).toFixed(1),
             drawDistance: +channels.reduce((sum, c) => sum + c.drawDistance, 0).toFixed(1),
             penLiftCount: channels.reduce((sum, c) => sum + c.penLiftCount, 0),
@@ -173,6 +180,14 @@ function isRenderFiniteCurveRequest(obj: any): obj is RequestTypes.RenderFiniteC
         && typeof obj.invert === 'boolean';
 }
 
+function isRenderSvgMulticolorRequest(obj: any): obj is RequestTypes.RenderSvgMulticolorRequest {
+    return typeof obj === 'object' && obj !== null && obj.type === 'renderSvgMulticolor'
+        && isRenderSvgRequest({ ...obj, type: 'renderSvg' })
+        && typeof obj.mergeColors === 'boolean'
+        && typeof obj.mergeThreshold === 'number'
+        && typeof obj.colorGap === 'number' && obj.colorGap >= 0;
+}
+
 function isRenderSvgRequest(obj: any): obj is RequestTypes.RenderSVGRequest {
     if (!('type' in obj) || obj.type !== 'renderSvg') {
         return false;
@@ -206,7 +221,7 @@ function isRenderSvgRequest(obj: any): obj is RequestTypes.RenderSVGRequest {
         return false;
     }
 
-    if (!('infillDensity' in obj) || typeof obj.infillDensity !== 'number' || !InfillDensities.includes(obj.infillDensity)) {
+    if (!('infillSpacing' in obj) || (obj.infillSpacing !== null && !(typeof obj.infillSpacing === 'number' && obj.infillSpacing >= 1 && Number.isFinite(obj.infillSpacing)))) {
         return false;
     }
 

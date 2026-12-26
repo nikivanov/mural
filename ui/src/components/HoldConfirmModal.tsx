@@ -13,7 +13,7 @@ interface HoldButtonProps {
 }
 
 /** A button that only fires after being held down until it fills. Works with mouse, touch and Space / Enter. */
-function HoldButton({ label, onConfirm }: HoldButtonProps) {
+export function HoldButton({ label, onConfirm }: HoldButtonProps) {
   const [progress, setProgress] = useState(0)
   const [holding, setHolding] = useState(false)
   const holdingRef = useRef(false)

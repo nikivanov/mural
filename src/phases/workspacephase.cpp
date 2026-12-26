@@ -195,6 +195,27 @@ void WorkspacePhase::run(AsyncWebServerRequest *request) {
         speed = request->getParam("speed", true)->value().toInt();
         speed = max(300, min(3000, speed));
     }
+    Runner::ParkPosition park = Runner::ParkHome;
+    if (request->hasParam("park", true) && !Runner::parseParkPosition(request->getParam("park", true)->value(), park)) {
+        request->send(400, "text/plain", "Unknown park position");
+        return;
+    }
+    PenSwapInterval swapInterval;
+    const String swapMode = request->hasParam("penSwap", true) ? request->getParam("penSwap", true)->value() : "off";
+    if (swapMode != "off") {
+        if (swapMode == "distance") {
+            swapInterval.mode = PenSwapInterval::Distance;
+        } else if (swapMode == "time") {
+            swapInterval.mode = PenSwapInterval::Time;
+        } else {
+            request->send(400, "text/plain", "Unknown pen swap mode");
+            return;
+        }
+        if (!doubleParam(request, "penSwapEvery", swapInterval.every) || !(swapInterval.every > 0)) {
+            request->send(400, "text/plain", "The pen swap interval must be more than 0");
+            return;
+        }
+    }
     // Layer of the multicolor run these commands draw, if any
     const String layer = request->hasParam("layer", true) ? request->getParam("layer", true)->value() : "";
     std::function<void()> onDone = nullptr;
@@ -208,10 +229,15 @@ void WorkspacePhase::run(AsyncWebServerRequest *request) {
             request->send(500, "text/plain", "Failed to save the multicolor drawing's progress to the SD card");
             return;
         }
-        onDone = [layer]() { RunStore::layerDone(layer); };
+        onDone = [this, layer]() {
+            RunStore::layerDone(layer);
+            // Every layer has its own marker, so whatever is drawn next needs the pen swapped
+            // and calibrated again. That goes for the last layer too.
+            pen->clearPenDistance();
+        };
     }
     try {
-        runner->start(speed, onDone);
+        runner->start(speed, park, swapInterval, onDone);
     } catch (...) {
         if (layer.length() > 0) {
             RunStore::layerNotStarted(layer);

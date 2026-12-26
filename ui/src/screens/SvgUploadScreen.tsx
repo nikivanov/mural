@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react'
 import type { BackendState } from '../types'
-import { parseSvg, nudge, zoom, getPreviewDataUrl, getRenderedHeight, transformText, type SvgState, type AffineTransform, DEFAULT_TRANSFORM } from '../svgControl'
+import { parseSvg, nudge, zoom, centerSvg, getPreviewDataUrl, getRenderedHeight, transformText, type SvgState, type AffineTransform, type CenterAxis, DEFAULT_TRANSFORM } from '../svgControl'
 import { showAlert } from '../components/AlertModal'
 import { getActiveArea } from '../drawingArea'
 import { Card } from '../components/Card'
@@ -62,6 +62,11 @@ export function SvgUploadScreen({ state, initialState, onPreview, onBack }: Prop
     applyTransform(svgState, t)
   }
 
+  function handleCenter(axis: CenterAxis) {
+    if (!svgState) return
+    applyTransform(svgState, centerSvg(axis, svgState))
+  }
+
   return (
     <Card title="Select SVG Image" subtitle="Use black and white line art SVGs for best results">
       {previewUrl && svgState && (
@@ -76,7 +81,7 @@ export function SvgUploadScreen({ state, initialState, onPreview, onBack }: Prop
 
       {svgState && (
         <div className="flex justify-center py-1">
-          <DPad onNudge={handleNudge} onZoom={handleZoom} transformText={txText} />
+          <DPad onNudge={handleNudge} onZoom={handleZoom} onCenter={handleCenter} transformText={txText} />
         </div>
       )}
 

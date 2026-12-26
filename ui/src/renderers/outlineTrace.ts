@@ -1,11 +1,11 @@
 import { getLocalHome, getPlacement } from '../drawingArea'
 import { rasterizeSvg, svgStringToJson, getRenderedHeight, RENDER_SCALE } from '../svgControl'
 import {
-  getInfillDensity,
   listenForRendererResult,
   type RendererDefinition,
   type ExecuteOpts,
 } from './index'
+import { getInfillSpacing, infillParams } from './infill'
 import type { RenderResult } from '../types'
 
 async function execute({ svgState, params, backendState, onStatus, worker }: ExecuteOpts): Promise<RenderResult> {
@@ -47,7 +47,7 @@ async function execute({ svgState, params, backendState, onStatus, worker }: Exe
     svgHeight: height * RENDER_SCALE,
     ...getLocalHome(backendState, placement),
     placement,
-    infillDensity: getInfillDensity(params),
+    infillSpacing: getInfillSpacing(params),
     flattenPaths: false,
   })
 
@@ -60,7 +60,7 @@ export const outlineTraceRenderer: RendererDefinition = {
   description: 'Preserves stroke width',
   inputType: 'svg',
   params: [
-    { type: 'slider', id: 'infillDensity', label: 'Infill Density', min: 0, max: 4, step: 1, default: 0 },
+    infillParams,
     {
       type: 'slider',
       id: 'turdSize',

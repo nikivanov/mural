@@ -198,6 +198,12 @@ void setup()
     server.on("/markCorners", HTTP_POST, [](AsyncWebServerRequest *request)
               { phaseManager->getCurrentPhase()->markCorners(request); });
 
+    server.on("/swapPen", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->swapPen(request); });
+
+    server.on("/keepPen", HTTP_POST, [](AsyncWebServerRequest *request)
+              { phaseManager->getCurrentPhase()->keepPen(request); });
+
     server.on("/getState", HTTP_GET, [](AsyncWebServerRequest *request)
               { handleGetState(request); });
 

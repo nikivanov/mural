@@ -18,7 +18,7 @@
 namespace RunStore {
     constexpr const char *SOURCE_PATH = "/run/source";
     constexpr size_t MAX_META_LENGTH = 4096;
-    constexpr size_t MAX_LAYERS = 8;
+    constexpr size_t MAX_LAYERS = 16;
     constexpr size_t MAX_LAYER_ID_LENGTH = 16;
 
     // Loads the saved run into RAM. Call once at boot, after the SD card is mounted.

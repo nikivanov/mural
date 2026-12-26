@@ -1,5 +1,5 @@
 import type { AcceptedDrawing, BackendState, BotAction, Rect, RunState } from '../types'
-import { findRenderer, nextLayer } from '../run'
+import { getRunLayerChannels, nextLayer } from '../run'
 import { describeArea, getActiveArea } from '../drawingArea'
 import { Card } from '../components/Card'
 import { Button } from '../components/Button'
@@ -60,7 +60,7 @@ function RunLayers({ run, drawing, busy, onSelect, onAbandon }: {
   onSelect: (id: string) => void
   onAbandon: () => void
 }) {
-  const channels = findRenderer(run.meta.rendererId)?.channels ?? []
+  const channels = getRunLayerChannels(run)
   const next = nextLayer(run)
   return (
     <div className="rounded-xl bg-gray-800/60 border border-gray-700 px-4 py-3 space-y-3">
@@ -247,7 +247,9 @@ export function WorkspaceScreen({
         </Button>
         {!botReady && (
           <p className="text-center text-xs text-gray-500">
-            Marking and drawing will set up Mural first: retract the belts, home and calibrate the pen.
+            {homed
+              ? 'Marking and drawing will calibrate the pen first.'
+              : 'Marking and drawing will set up Mural first: retract the belts, home and calibrate the pen.'}
           </p>
         )}
       </div>

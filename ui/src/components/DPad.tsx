@@ -1,16 +1,57 @@
+import type { ReactNode } from 'react'
+import type { CenterAxis } from '../svgControl'
+
 type NudgeDir = 'up' | 'down' | 'left' | 'right'
 type ZoomDir = 'in' | 'out' | 'reset'
 
 interface DPadProps {
   onNudge: (dir: NudgeDir) => void
   onZoom: (dir: ZoomDir) => void
+  onCenter: (axis: CenterAxis) => void
   transformText?: string
 }
 
-export function DPad({ onNudge, onZoom, transformText }: DPadProps) {
+/** A block sitting on the middle line(s) of the area */
+const CENTER_BUTTONS: { axis: CenterAxis; label: string; icon: ReactNode }[] = [
+  {
+    axis: 'horizontal',
+    label: 'Center horizontally',
+    icon: <><path d="M12 3v4M12 17v4" /><rect x="5" y="7" width="14" height="10" rx="1" /></>,
+  },
+  {
+    axis: 'vertical',
+    label: 'Center vertically',
+    icon: <><path d="M3 12h4M17 12h4" /><rect x="7" y="5" width="10" height="14" rx="1" /></>,
+  },
+  {
+    axis: 'both',
+    label: 'Center horizontally and vertically',
+    icon: <><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /><rect x="7" y="7" width="10" height="10" rx="1" /></>,
+  },
+]
+
+export function DPad({ onNudge, onZoom, onCenter, transformText }: DPadProps) {
   return (
     <div className="space-y-2">
       <div className="flex gap-3 items-center justify-center">
+
+        {/* Center pill */}
+        <div className="flex flex-col w-10 sm:w-12 lg:w-14 rounded-2xl overflow-hidden bg-gray-800 shadow-lg shadow-black/40 divide-y divide-gray-700">
+          {CENTER_BUTTONS.map(({ axis, label, icon }) => (
+            <button
+              key={axis}
+              type="button"
+              onClick={() => onCenter(axis)}
+              aria-label={label}
+              title={label}
+              className="flex-1 aspect-square flex items-center justify-center text-gray-300 hover:bg-gray-600 active:bg-gray-900 transition-colors select-none"
+            >
+              <svg viewBox="0 0 24 24" className="w-5 h-5 lg:w-6 lg:h-6" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" aria-hidden="true">
+                {icon}
+              </svg>
+            </button>
+          ))}
+        </div>
 
         {/* Circle d-pad */}
         <div className="relative w-28 h-28 sm:w-36 sm:h-36 lg:w-44 lg:h-44 rounded-full overflow-hidden bg-gray-800 shadow-lg shadow-black/40">
