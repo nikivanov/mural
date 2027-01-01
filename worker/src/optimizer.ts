@@ -1,5 +1,6 @@
 import paper from "paper";
 import { InfilledPath } from "./types";
+import { shortenTravel } from "./travel";
 
 type GridEntry = {
     infilledPath: InfilledPath;
@@ -186,7 +187,33 @@ export function optimizePaths(infilledPaths: InfilledPath[], start_x: number, st
         infilledPathsCopy.splice(infilledPathIndex, 1);
     }
 
-    return paths;
+    return reorderPaths(paths, start_x, start_y);
+}
+
+function reorderPaths(paths: paper.Path[], startX: number, startY: number): paper.Path[] {
+    const drawable = paths.filter(p => p.segments.length >= 2);
+    for (const p of drawable) {
+        // Traced outlines return to their first point without being marked as closed
+        const returns = p.segments.length > 2 && p.firstSegment.point.isClose(p.lastSegment.point, 1e-6);
+        if (!p.closed && returns) {
+            p.lastSegment.remove();
+            p.closed = true;
+        }
+    }
+    const strokes = drawable.map(p => ({
+        points: p.segments.map(s => ({ x: s.point.x, y: s.point.y })),
+        closed: p.closed,
+    }));
+
+    return shortenTravel(strokes, { x: startX, y: startY }).map(({ index, start, reversed }) => {
+        const path = drawable[index];
+        if (path.closed) {
+            if (start > 0) path.segments = [...path.segments.slice(start), ...path.segments.slice(0, start)];
+        } else if (reversed) {
+            path.reverse();
+        }
+        return path;
+    });
 }
 
 function getClosestPath(paths: paper.Path[], lastPoint: paper.Point, canReverse: boolean) {
